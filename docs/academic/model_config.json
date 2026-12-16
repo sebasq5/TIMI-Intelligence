@@ -1,0 +1,5 @@
+{
+  "model": "amadeus-opencode:latest",
+  "num_ctx": 4096,
+  "num_predict": 220
+}

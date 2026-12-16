@@ -1,0 +1,10 @@
+{
+  "input": "Consulta mi saldo usando la herramienta.",
+  "offered_tool": "consultar_saldo",
+  "probes": [
+    {"model":"qwen2.5-coder:3b","format":"structured_json","call":{"name":"consultar_saldo","arguments":{}}},
+    {"model":"amadeus-opencode:latest","format":"native","call":{"name":"consultar_saldo","arguments":{}}},
+    {"model":"hf.co/Jitheswar/Qwen3.5-4B-Amadeus:Q4_K_M","format":"native","call":{"name":"consultar_saldo","arguments":{}}}
+  ],
+  "scope": "Sonda de selección de una sola herramienta; sin despacho. Evaluación principal separada."
+}

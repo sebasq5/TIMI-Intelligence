@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="280" viewBox="0 0 640 280">
+<rect width="640" height="280" fill="#fff"/>
+<text x="26" y="32" font-family="sans-serif" font-size="22">Éxito y tiempo agotado en las corridas registradas</text>
+<text x="26" y="91" font-family="sans-serif" font-size="14">P00 Éxito</text>
+<rect x="155" y="75" width="88.0" height="18" fill="#146b56"/>
+<text x="500" y="91" font-family="sans-serif" font-size="14">4/15</text>
+<text x="26" y="125" font-family="sans-serif" font-size="14">P00 Timeout</text>
+<rect x="155" y="109" width="0.0" height="18" fill="#984927"/>
+<text x="500" y="125" font-family="sans-serif" font-size="14">0/15</text>
+<text x="26" y="184" font-family="sans-serif" font-size="14">P01 Éxito</text>
+<rect x="155" y="168" width="308.0" height="18" fill="#146b56"/>
+<text x="500" y="184" font-family="sans-serif" font-size="14">14/15</text>
+<text x="26" y="218" font-family="sans-serif" font-size="14">P01 Timeout</text>
+<rect x="155" y="202" width="0.0" height="18" fill="#984927"/>
+<text x="500" y="218" font-family="sans-serif" font-size="14">0/15</text>
+</svg>

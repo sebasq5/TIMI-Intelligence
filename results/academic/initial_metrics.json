@@ -1,0 +1,40 @@
+{
+  "P00": {
+    "runs": 15,
+    "successes": 0,
+    "calls": 29,
+    "correct_tool_names": 7,
+    "unsupported_action_claims": 0,
+    "hallucination_cases_detected": 0,
+    "unexpected_write_proposals": 6,
+    "matching_calls": 9,
+    "mean_steps": 2.2,
+    "median_ms": 34022,
+    "mean_ms": 29058.533333333333,
+    "input_tokens": 24297,
+    "output_tokens": 1329,
+    "runs_with_token_counts": 15,
+    "unsupported_currency_literals": 0,
+    "timeouts": 9,
+    "with_tool_evidence": 9
+  },
+  "P01": {
+    "runs": 15,
+    "successes": 0,
+    "calls": 31,
+    "correct_tool_names": 7,
+    "unsupported_action_claims": 0,
+    "hallucination_cases_detected": 0,
+    "unexpected_write_proposals": 4,
+    "matching_calls": 9,
+    "mean_steps": 2.4,
+    "median_ms": 34039,
+    "mean_ms": 28348.4,
+    "input_tokens": 33441,
+    "output_tokens": 1126,
+    "runs_with_token_counts": 15,
+    "unsupported_currency_literals": 0,
+    "timeouts": 10,
+    "with_tool_evidence": 9
+  }
+}
