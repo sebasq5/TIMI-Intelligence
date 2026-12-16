@@ -54,7 +54,7 @@ class TestWebAndConversationFinal(unittest.TestCase):
                 # 1. HTML UI loads
                 with urllib.request.urlopen(f"{base}/", timeout=5.0) as r:
                     html = r.read().decode("utf-8")
-                self.assertIn("FINEX — Entiende tu dinero", html)
+                self.assertIn("Timi — Tu dinero es astuto. Timi también.", html)
 
                 # 2. Conversational & financial queries for Ana return natural Spanish
                 for msg in (

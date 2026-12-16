@@ -23,7 +23,7 @@ def _b64url(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def run_browser_e2e() -> dict:
+def run_browser_e2e(*, historical_only=False, executable="/bin/google-chrome") -> dict:
     def mock_google_transport(method: str, url: str, headers: dict, data: bytes | None, timeout_s: float) -> HttpResponse:
         if url == "https://oauth2.googleapis.com/token":
             return HttpResponse(200, json.dumps({
@@ -67,7 +67,7 @@ def run_browser_e2e() -> dict:
 
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path="/bin/google-chrome", headless=True, args=["--no-sandbox"])
+                browser = p.chromium.launch(executable_path=executable, headless=True, args=["--no-sandbox"])
                 context = browser.new_context(viewport={"width": 1440, "height": 900})
                 page = context.new_page()
 
@@ -80,7 +80,7 @@ def run_browser_e2e() -> dict:
                 page.route("https://accounts.google.com/**", _intercept_google)
 
                 # 1. Open app, dismiss welcome modal, switch to Personal mode
-                page.goto(base, wait_until="networkidle")
+                page.goto(base, wait_until="domcontentloaded")
                 if page.locator("#welcomeExploreBtn").is_visible():
                     page.click("#welcomeExploreBtn")
                 page.select_option("#appSpaceSelect", "personal")
@@ -92,6 +92,21 @@ def run_browser_e2e() -> dict:
                 page.click("#btnConnectGoogle")
                 page.wait_for_url(f"{base}/?mode=personal&view=sources", timeout=5000)
                 page.wait_for_function("() => document.getElementById('gmailStatusText').textContent.includes('sebas.pw@example.com')")
+
+                if historical_only:
+                    cookies = {item["name"]: item for item in context.cookies()}
+                    assert cookies["finex_personal_sid"]["httpOnly"]
+                    assert "finex_oauth_state" not in cookies
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.click('[data-job="start"]')
+                    page.wait_for_function("() => document.querySelector('#jobState').innerText.includes('completed')")
+                    page.wait_for_selector(".bulk-review-cb")
+                    assert page.locator(".bulk-review-cb").count() == 1
+                    assert not page.locator(".bulk-review-cb").is_checked()
+                    page.click('[data-view="review"]')
+                    assert page.locator("#txSummary").is_visible()
+                    browser.close()
+                    return {"historical_sync": "PASS"}
 
                 # 3. Authorize pilot (max 5) + Sync now + Confirm $43.21 transaction
                 page.click("#btnAuthorizePilot")

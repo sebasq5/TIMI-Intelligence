@@ -352,3 +352,113 @@ body {
 #agentTrace li {
   margin-block: .35rem;
 }
+.reply-text { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* === TIMI by Aivra Digital — Corporate Palette & Light/Dark Theme === */
+:root {
+  --timi-blue: #0EA5E9;
+  --timi-green: #16A34A;
+  --timi-dark: #0B1220;
+  --timi-bg: #F2F4F7;
+  --timi-surface: #FFFFFF;
+  --accent: #0EA5E9;
+  --accent-hover: #0284C7;
+  --success: #16A34A;
+}
+
+[data-theme="dark"] {
+  --bg: #0B1220;
+  --surface: #111827;
+  --card: #111827;
+  --text: #F9FAFB;
+  --muted: #9CA3AF;
+  --border: #1F2937;
+}
+[data-theme="dark"] body {
+  background: #0B1220;
+  color: #F9FAFB;
+}
+[data-theme="dark"] .sidebar,
+[data-theme="dark"] .card {
+  background: #111827;
+  border-color: #1F2937;
+  color: #F9FAFB;
+}
+[data-theme="dark"] .nav-btn {
+  color: #E5E7EB;
+}
+[data-theme="dark"] .nav-btn:hover,
+[data-theme="dark"] .nav-btn[aria-current="page"] {
+  background: rgba(14, 165, 233, 0.16);
+  color: #38BDF8;
+}
+
+.timi-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.timi-logo-img {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.25);
+}
+.timi-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.timi-wordmark-img {
+  height: 24px;
+  width: auto;
+  object-fit: contain;
+  object-position: left;
+}
+.timi-slogan {
+  font-size: 0.72rem;
+  color: #64748B;
+  line-height: 1.2;
+}
+.timi-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.timi-theme-btn {
+  min-width: 36px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.timi-footer-credit {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 0.75rem;
+  color: #64748B;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+.btn-primary {
+  background: linear-gradient(135deg, #0EA5E9, #16A34A);
+  border: none;
+  color: #FFFFFF;
+}
+.btn-primary:hover {
+  filter: brightness(1.06);
+}
+@media (max-width: 768px) {
+  .app-shell {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  }
+  .kpi-grid, .two-col {
+    grid-template-columns: 1fr !important;
+  }
+}

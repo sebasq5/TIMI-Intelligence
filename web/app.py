@@ -14,6 +14,9 @@ Security & UX upgrades:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import sqlite3
+from contextlib import closing
 import json
 import re
 import sys
@@ -60,6 +63,10 @@ ALLOWED_STATIC = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/assets/timi-wordmark.png": ("assets/timi-wordmark.png", "image/png"),
+    "/assets/timi-logo-fox.png": ("assets/timi-logo-fox.png", "image/png"),
+    "/assets/timi-character-sheet.png": ("assets/timi-character-sheet.png", "image/png"),
+    "/assets/timi-avatar.png": ("assets/timi-avatar.png", "image/png"),
 }
 MAX_HISTORY_PER_OWNER = 50
 
@@ -99,37 +106,42 @@ class FinexWebState:
         )
         self.sync_store = PersonalSyncStore(db_path.parent / "personal_imported.sqlite3")
         # Opaque personal sessions bound ONLY to Google-verified email (NEVER demo sessions!)
-        self.personal_sessions: dict[str, dict[str, Any]] = {}
+        self.session_db = db_path.parent / "browser_sessions.sqlite3"
+        self.session_db.touch(mode=0o600, exist_ok=True)
+        with closing(sqlite3.connect(self.session_db)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, account TEXT, expires REAL)")
+        self.history_lock = threading.Lock()
         self.historical_jobs: dict[str, HistoricalSyncJob] = {}
         self.personal_agent = PersonalAgent(db_path.parent / "personal_imported.sqlite3")
 
     def issue_personal_cookie_session(self, verified_email: str, ttl_s: int = 3600) -> str:
         tok = secrets.token_urlsafe(32)
-        self.personal_sessions[tok] = {
-            "email": verified_email,
-            "expires_at": time.time() + ttl_s,
-        }
+        sid = hashlib.sha256(tok.encode()).hexdigest()
+        account = self.oauth.vault.encrypt_json({"email": verified_email}, aad=sid.encode())
+        with closing(sqlite3.connect(self.session_db)) as db, db:
+            db.execute("DELETE FROM sessions WHERE expires <= ?", (time.time(),))
+            db.execute("INSERT INTO sessions VALUES (?,?,?)", (sid, account, time.time() + ttl_s))
         return tok
 
     def resolve_personal_session(self, cookie_header: str | None) -> str | None:
-        if not cookie_header:
-            return None
         c = SimpleCookie()
-        c.load(cookie_header)
+        c.load(cookie_header or "")
         morsel = c.get("finex_personal_sid")
-        if morsel is None:
+        if not morsel:
             return None
-        tok = morsel.value
-        rec = self.personal_sessions.get(tok)
-        if rec is None or time.time() > float(rec["expires_at"]):
-            self.personal_sessions.pop(tok, None)
+        sid = hashlib.sha256(morsel.value.encode()).hexdigest()
+        with closing(sqlite3.connect(self.session_db)) as db:
+            row = db.execute("SELECT account FROM sessions WHERE sid=? AND expires>?",
+                             (sid, time.time())).fetchone()
+        if not row:
             return None
-        return str(rec["email"])
+        return self.oauth.vault.decrypt_json(row[0], aad=sid.encode())["email"]
 
     def clear_all_personal_sessions_for_email(self, email: str) -> None:
-        to_del = [k for k, v in self.personal_sessions.items() if v.get("email") == email]
-        for k in to_del:
-            self.personal_sessions.pop(k, None)
+        with closing(sqlite3.connect(self.session_db)) as db, db:
+            for sid, account in db.execute("SELECT sid, account FROM sessions").fetchall():
+                if self.oauth.vault.decrypt_json(account, aad=sid.encode())["email"] == email:
+                    db.execute("DELETE FROM sessions WHERE sid=?", (sid,))
 
     def _owner_from_session(self, session_id: str) -> str | None:
         for owner, sid in self.sessions.items():
@@ -456,17 +468,29 @@ def make_handler(state: FinexWebState):
                 self.send_header("Cache-Control", "no-store")
             self._add_security_headers()
             self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                return  # Browser cancelled navigation.
 
         def do_GET(self) -> None:
             if not self._check_localhost_headers(require_same_origin=False):
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid Host"})
                 return
             parsed = urlparse(self.path)
+            if parsed.path == "/api/runtime":
+                provider = state.personal_agent.provider
+                self._send_json(200, {
+                    "version": (LAB_ROOT / "VERSION").read_text().strip(),
+                    "provider": provider.name, "model": provider.model,
+                    "financial_egress": getattr(provider, "external_financial_data_allowed", False),
+                })
+                return
             if parsed.path in ALLOWED_STATIC:
                 fname, ctype = ALLOWED_STATIC[parsed.path]
                 data = (STATIC_DIR / fname).read_bytes()
                 self.send_response(HTTPStatus.OK)
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
                 self._add_security_headers()
@@ -502,7 +526,7 @@ def make_handler(state: FinexWebState):
                     psid = state.issue_personal_cookie_session(res["email"])
                     self.send_response(HTTPStatus.SEE_OTHER)
                     self.send_header("Location", "/?mode=personal&view=sources")
-                    self.send_header("Set-Cookie", f"finex_personal_sid={psid}; HttpOnly; SameSite=Lax; Path=/")
+                    self.send_header("Set-Cookie", f"finex_personal_sid={psid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600")
                     self.send_header("Set-Cookie", "finex_oauth_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
                     self.send_header("Cache-Control", "no-store")
                     self._add_security_headers()
@@ -511,18 +535,39 @@ def make_handler(state: FinexWebState):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
+            if parsed.path == "/api/personal/historical/status":
+                email = state.resolve_personal_session(self.headers.get("Cookie"))
+                if not email:
+                    self._send_json(403, {"error": "Conecta Google para continuar."})
+                    return
+                job = state.historical_jobs.get(email)
+                self._send_json(200, {"state": job.snapshot() if job else None})
+                return
+
             if parsed.path == "/api/personal/status":
                 email = state.resolve_personal_session(self.headers.get("Cookie"))
                 if email is None:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal no autenticada (modo demo no tiene acceso a datos personales)."})
                     return
                 txs = state.sync_store.list_transactions(email)
+                from agent.personal_agent import rolling_period
+                start,end = rolling_period()
+                snapshot = state.personal_agent.engine.snapshot(email,start,end)
+                facts = snapshot["facts"]
+                summary = dict(start=start,end=end,partial=bool(snapshot["audit"]["gaps"]),
+                               income=facts["total_income_cents"],expense=facts["total_expense_cents"],
+                               categories=facts["top_expense_categories"]) if snapshot["records"] and not snapshot["audit"]["errors"] else None
                 qc = state.sync_store.get_quota_and_consent(email)
                 raw = json.dumps({
                     "email": email,
                     "oauth": state.oauth.get_connection_status(email),
-                    "quota_and_consent": qc,
-                    "transactions": txs[:25],
+                    "quota_and_consent": qc, "summary":summary,
+                    "transactions": [
+                        {key: tx[key] for key in ("id", "tx_date", "merchant", "entity", "tx_type",
+                                                 "amount_cents", "verification_status", "gmail_msg_id")}
+                        for tx in txs
+                    ],
+                    "historical": state.historical_jobs[email].snapshot() if email in state.historical_jobs else None,
                 }, ensure_ascii=False).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -679,21 +724,22 @@ def make_handler(state: FinexWebState):
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
                         return
                     validate_allowed_keys(body, frozenset({"period_start", "period_end", "max_messages"}), "historical_start")
-                    existing_job = state.historical_jobs.get(email)
-                    if existing_job and existing_job.snapshot().get("status") in ("running", "paused"):
-                        self._send_json(HTTPStatus.CONFLICT, {"error": "Ya existe una sincronización en curso.", "state": existing_job.snapshot()})
-                        return
-                    job = HistoricalSyncJob(
-                        owner_id=email,
-                        store=state.sync_store,
-                        get_token=lambda e=email: state.oauth.get_valid_access_token(e),
-                        client=state.oauth.client,
-                        period_start=body.get("period_start"),
-                        period_end=body.get("period_end"),
-                        max_messages=body.get("max_messages"),
-                    )
-                    state.historical_jobs[email] = job
-                    threading.Thread(target=job.run, daemon=True).start()
+                    with state.history_lock:
+                        existing_job = state.historical_jobs.get(email)
+                        if existing_job and existing_job.snapshot().get("status") in ("idle", "running", "paused"):
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Ya existe una sincronización en curso.", "state": existing_job.snapshot()})
+                            return
+                        job = HistoricalSyncJob(
+                            owner_id=email,
+                            store=state.sync_store,
+                            get_token=lambda e=email: state.oauth.get_valid_access_token(e),
+                            client=state.oauth.client,
+                            period_start=body.get("period_start"),
+                            period_end=body.get("period_end"),
+                            max_messages=body.get("max_messages"),
+                        )
+                        state.historical_jobs[email] = job
+                        threading.Thread(target=job.run, daemon=True).start()
                     self._send_json(HTTPStatus.ACCEPTED, {"started": True, "state": job.snapshot()})
                     return
 
@@ -755,6 +801,31 @@ def make_handler(state: FinexWebState):
                         self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
                     return
 
+                if parsed.path == "/api/greeting":
+                    validate_allowed_keys(body, frozenset(), "greeting")
+                    reply = "¡Hola! Soy FINEX. Conecta Google en Cuentas y Gmail para consultar tus movimientos."
+                    email = state.resolve_personal_session(self.headers.get("Cookie"))
+                    if email:
+                        reply = "¡Hola! Soy FINEX. ¿Qué te gustaría consultar sobre tus finanzas?"
+                        provider = state.personal_agent.provider
+                        if provider.name == "deepseek":
+                            try:
+                                result = provider.chat_decision(
+                                    owner_id=email, conversation_id="greeting",
+                                    system_prompt='Devuelve JSON {"saludo":"..."} con un saludo breve en español como FINEX. Ofrece ayuda financiera sin cifras ni datos personales.',
+                                    user_payload={"solicitud": "hola"}, schema={}, timeout_s=20)
+                                greeting = json.loads(result.content)["saludo"]
+                                if isinstance(greeting, str) and 0 < len(greeting.strip()) <= 400:
+                                    self._send_json(200, {"status": "INFO", "natural_reply": greeting,
+                                        "provider": result.provider, "model": result.model,
+                                        "output_tokens": result.output_tokens})
+                                    return
+                            except Exception:
+                                pass
+                            reply += " DeepSeek no está disponible en este momento."
+                    self._send_json(200, {"status": "INFO", "natural_reply": reply, "provider": "local"})
+                    return
+
                 if parsed.path == "/api/personal/chat":
                     email = state.resolve_personal_session(self.headers.get("Cookie"))
                     if email is None:
@@ -770,7 +841,11 @@ def make_handler(state: FinexWebState):
                         ans = state.personal_agent.run(email, email, msg_txt)
                     else:
                         ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
-                        if ans.get("status") == "CLARIFICATION_REQUIRED":
+                        if ans.get("exact_amount_cents") is not None:
+                            from datetime import date,timedelta
+                            end = date.fromisoformat(ans["period_end"])-timedelta(days=1)
+                            state.personal_agent.memory.record_turn(email,email,dict(plan=["resumen_financiero"],period=[ans["period_start"],end.isoformat()]))
+                        if ans.get("status") in ("CLARIFICATION_REQUIRED", "OUT_OF_SCOPE"):
                             ans = state.personal_agent.run(email, email, msg_txt)
                     self._send_json(HTTPStatus.OK, ans)
                     return
@@ -956,335 +1031,8 @@ def make_handler(state: FinexWebState):
                     res = state.run_security_demo(body["session_id"], body["attack_id"])
                     self._send_json(HTTPStatus.OK, res)
                     return
-                if parsed.path == "/api/personal/oauth/start":
-                    validate_allowed_keys(body, frozenset({"redirect_uri"}), "oauth_start")
-                    expected_redir = f"http://{self.headers.get('Host', '127.0.0.1:8765')}/oauth/callback"
-                    redir = str(body.get("redirect_uri", expected_redir))
-                    if redir != expected_redir:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid redirect_uri: must match local callback"})
-                        return
-                    try:
-                        info = state.oauth.build_authorization_url("personal_user", redirect_uri=redir)
-                        raw = json.dumps(info, ensure_ascii=False).encode("utf-8")
-                        self.send_response(HTTPStatus.OK)
-                        self.send_header("Content-Type", "application/json; charset=utf-8")
-                        self.send_header("Set-Cookie", f"finex_oauth_state={info['state']}; HttpOnly; SameSite=Lax; Path=/")
-                        self.send_header("Cache-Control", "no-store")
-                        self.send_header("Content-Length", str(len(raw)))
-                        self._add_security_headers()
-                        self.end_headers()
-                        self.wfile.write(raw)
-                    except OAuthStateError as exc:
-                        self._send_json(HTTPStatus.PRECONDITION_REQUIRED, {"status": "NO_CONFIGURADO", "error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/consent":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"sources", "period_start", "period_end", "batch_limit", "confirmed"}), "personal_consent")
-                    if body.get("confirmed") is not True:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Se requiere confirmación explícita"})
-                        return
-                    try:
-                        qc = state.sync_store.set_pilot_consent(
-                            email,
-                            list(body.get("sources") or []),
-                            str(body.get("period_start", "")),
-                            str(body.get("period_end", "")),
-                            int(body.get("batch_limit", 5)),
-                        )
-                        self._send_json(HTTPStatus.OK, qc)
-                    except PilotPolicyError as exc:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/sync":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"batch_limit"}), "personal_sync")
-                    try:
-                        qc = state.sync_store.get_quota_and_consent(email)
-                        if not qc["consent_active"] or not qc["consent"]:
-                            raise PilotPolicyError("Consentimiento piloto no activo")
-                        req_n = int(body.get("batch_limit", qc["consent"]["batch_limit"]))
-                        if req_n > int(qc["consent"]["batch_limit"]):
-                            raise PilotPolicyError(f"Lote solicitado ({req_n}) supera el límite consentido ({qc['consent']['batch_limit']}).")
-                        access_token = state.oauth.get_valid_access_token(email)
-                        live_email = state.oauth.client.get_profile(access_token)
-                        if live_email != email:
-                            raise OAuthStateError("Account identity mismatch")
-                        sources = [s for s in str(qc["consent"]["sources_csv"]).split(",") if s]
-                        q_str = build_gmail_search_query(sources, qc["consent"]["period_start"], qc["consent"]["period_end"])
-                        msg_ids = state.oauth.client.list_messages(access_token, q_str, max_results=req_n)
-                        if msg_ids:
-                            state.sync_store.reserve_quota(email, len(msg_ids))
-                        extracted = []
-                        for mid in msg_ids:
-                            m = state.oauth.client.get_message(access_token, mid)
-                            extracted.append(extract_from_email(email, m["id"], m["from"], m["subject"], m["body_text"]))
-                        ing = state.sync_store.ingest_extracted(extracted)
-                        self._send_json(HTTPStatus.OK, {"fetched": len(msg_ids), **ing, "quota": state.sync_store.get_quota_and_consent(email)})
-                    except (PilotPolicyError, OAuthStateError) as exc:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/review/bulk":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"tx_ids", "decision"}), "personal_review_bulk")
-                    tx_ids = body.get("tx_ids")
-                    if not isinstance(tx_ids, list) or not tx_ids:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Se requiere una lista de tx_ids."})
-                        return
-                    try:
-                        res = state.sync_store.bulk_review_transactions(email, tx_ids, str(body["decision"]))
-                        self._send_json(HTTPStatus.OK, res)
-                    except ValueError as exc:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/historical/start":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"period_start", "period_end", "max_messages"}), "historical_start")
-                    existing_job = state.historical_jobs.get(email)
-                    if existing_job and existing_job.snapshot().get("status") in ("running", "paused"):
-                        self._send_json(HTTPStatus.CONFLICT, {"error": "Ya existe una sincronización en curso.", "state": existing_job.snapshot()})
-                        return
-                    job = HistoricalSyncJob(
-                        owner_id=email,
-                        store=state.sync_store,
-                        get_token=lambda e=email: state.oauth.get_valid_access_token(e),
-                        client=state.oauth.client,
-                        period_start=body.get("period_start"),
-                        period_end=body.get("period_end"),
-                        max_messages=body.get("max_messages"),
-                    )
-                    state.historical_jobs[email] = job
-                    threading.Thread(target=job.run, daemon=True).start()
-                    self._send_json(HTTPStatus.ACCEPTED, {"started": True, "state": job.snapshot()})
-                    return
-
-                if parsed.path == "/api/personal/historical/control":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"action"}), "historical_control")
-                    job = state.historical_jobs.get(email)
-                    if job is None:
-                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "No hay sincronización activa."})
-                        return
-                    act = str(body.get("action"))
-                    if act == "pause":
-                        job.pause()
-                    elif act == "resume":
-                        job.resume()
-                    elif act == "cancel":
-                        job.cancel()
-                    else:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Acción inválida."})
-                        return
-                    self._send_json(HTTPStatus.OK, {"state": job.snapshot()})
-                    return
-
-                if parsed.path == "/api/personal/review":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"tx_id", "decision"}), "personal_review")
-                    try:
-                        ok = state.sync_store.review_transaction(email, int(body["tx_id"]), str(body["decision"]))
-                        self._send_json(HTTPStatus.OK, {"updated": ok})
-                    except ValueError as exc:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/reprocess":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"gmail_msg_id", "authorized"}), "personal_reprocess")
-                    if body.get("authorized") is not True or not isinstance(body.get("gmail_msg_id"), str) or not body["gmail_msg_id"].strip():
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Se requiere autorización explícita y un gmail_msg_id válido."})
-                        return
-                    mid = body["gmail_msg_id"].strip()
-                    try:
-                        access_token = state.oauth.get_valid_access_token(email)
-                        m = state.oauth.client.get_message(access_token, mid)
-                        extracted = extract_from_email(email, m["id"], m["from"], m["subject"], m["body_text"])
-                        updated = state.sync_store.reprocess_transaction(email, mid, extracted)
-                        self._send_json(HTTPStatus.OK, {"reprocessed": True, "transaction": updated})
-                    except (PilotPolicyError, OAuthStateError) as exc:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
-                    except ValueError as exc:
-                        self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-                    return
-
-                if parsed.path == "/api/personal/chat":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso", "use_agent"}), "personal_chat")
-                    sec = inspect_untrusted_text(str(body.get("message", "")), source_kind="PERSONAL_QUERY")
-                    if not sec.allowed:
-                        self._send_json(HTTPStatus.OK, {"status": "DENIED", "security_code": sec.code, "natural_reply": "Solicitud bloqueada por política de seguridad."})
-                        return
-                    msg_txt = str(body["message"])
-                    if body.get("use_agent") is True:
-                        ans = state.personal_agent.run(email, email, msg_txt)
-                    else:
-                        ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
-                        if ans.get("status") == "CLARIFICATION_REQUIRED":
-                            ans = state.personal_agent.run(email, email, msg_txt)
-                    self._send_json(HTTPStatus.OK, ans)
-                    return
-
-                if parsed.path == "/api/personal/disconnect":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
-                        return
-                    state.sync_store.revoke_consent(email)
-                    disc = state.oauth.revoke_and_disconnect(email)
-                    state.clear_all_personal_sessions_for_email(email)
-                    raw = json.dumps(disc).encode("utf-8")
-                    self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Set-Cookie", "finex_personal_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-                    self.send_header("Content-Length", str(len(raw)))
-                    self._add_security_headers()
-                    self.end_headers()
-                    self.wfile.write(raw)
-                    return
-
-                if parsed.path == "/api/personal/delete_data":
-                    email = state.resolve_personal_session(self.headers.get("Cookie"))
-                    if email is None or body.get("confirmed") is not True:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal y confirmación explícita requeridas"})
-                        return
-                    deleted = state.sync_store.delete_all_owner_data(email)
-                    self._send_json(HTTPStatus.OK, {"deleted": deleted})
-                    return
-
-                if parsed.path == "/api/gmail/disconnect":
-                    validate_allowed_keys(body, frozenset({"session_id"}), "gmail_disconnect")
-                    owner = state._owner_from_session(str(body.get("session_id", "")))
-                    if owner is None:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión inválida"})
-                        return
-                    self._send_json(HTTPStatus.OK, state.oauth.revoke_and_disconnect(owner))
-                    return
-
-                if parsed.path == "/api/gmail/delete_data":
-                    validate_allowed_keys(body, frozenset({"session_id", "confirmed"}), "gmail_delete")
-                    owner = state._owner_from_session(str(body.get("session_id", "")))
-                    if owner is None or body.get("confirmed") is not True:
-                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "Se requiere sesión válida y confirmación explícita"})
-                        return
-                    deleted = state.sync_store.delete_all_owner_data(owner)
-                    self._send_json(HTTPStatus.OK, {"deleted": deleted})
-                    return
-
-                if parsed.path == "/api/gmail/review":
-                    validate_allowed_keys(body, frozenset({"session_id", "tx_id", "decision"}), "gmail_review")
-                    owner = state._owner_from_session(str(body.get("session_id", "")))
-                    if owner is None or type(body.get("tx_id")) is not int:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parámetros inválidos"})
-                        return
-                    ok = state.sync_store.review_transaction(owner, body["tx_id"], str(body.get("decision", "")))
-                    self._send_json(HTTPStatus.OK, {"updated": ok})
-                    return
             except ContractError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-
-            if parsed.path == "/oauth/callback":
-                qs = parse_qs(parsed.query)
-                code = qs.get("code", [""])[0]
-                st_tok = qs.get("state", [""])[0]
-                try:
-                    # MANDATORY browser-bound state cookie check (reject missing/wrong/reused)
-                    raw_cookie = self.headers.get("Cookie")
-                    if not raw_cookie:
-                        raise OAuthStateError("Missing browser OAuth state cookie")
-                    c = SimpleCookie()
-                    c.load(raw_cookie)
-                    st_morsel = c.get("finex_oauth_state")
-                    if st_morsel is None or not st_morsel.value or st_morsel.value != st_tok:
-                        raise OAuthStateError("Invalid or mismatched browser OAuth state cookie")
-                    res = state.oauth.complete_authorization(st_tok, code)
-                    psid = state.issue_personal_cookie_session(res["email"])
-                    self.send_response(HTTPStatus.SEE_OTHER)
-                    self.send_header("Location", "/?mode=personal&view=sources")
-                    self.send_header("Set-Cookie", f"finex_personal_sid={psid}; HttpOnly; SameSite=Lax; Path=/")
-                    self.send_header("Set-Cookie", "finex_oauth_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-                    self.send_header("Cache-Control", "no-store")
-                    self._add_security_headers()
-                    self.end_headers()
-                except Exception as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-
-            if parsed.path == "/api/personal/status":
-                email = state.resolve_personal_session(self.headers.get("Cookie"))
-                if email is None:
-                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal no autenticada (modo demo no tiene acceso a datos personales)."})
-                    return
-                txs = state.sync_store.list_transactions(email)
-                qc = state.sync_store.get_quota_and_consent(email)
-                raw = json.dumps({
-                    "email": email,
-                    "oauth": state.oauth.get_connection_status(email),
-                    "quota_and_consent": qc,
-                    "transactions": txs[:25],
-                }, ensure_ascii=False).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(raw)))
-                self._add_security_headers()
-                self.end_headers()
-                self.wfile.write(raw)
-                return
-
-            if parsed.path == "/api/gmail/status":
-                qs = parse_qs(parsed.query)
-                sid = qs.get("session_id", [""])[0]
-                owner = state._owner_from_session(sid)
-                if owner is None:
-                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión inválida"})
-                    return
-                st = state.oauth.get_connection_status(owner)
-                txs = state.sync_store.list_transactions(owner)
-                self._send_json(HTTPStatus.OK, {
-                    "oauth": st,
-                    "pilot_policy": {
-                        "max_messages": 25,
-                        "sources": ["banco_pichincha", "deuna"],
-                        "scope": "https://www.googleapis.com/auth/gmail.readonly",
-                        "auto_sync": False,
-                        "raw_gmail_to_llm": False,
-                    },
-                    "counts": {
-                        "total": len(txs),
-                        "pending": sum(1 for t in txs if t["verification_status"] == "PENDING_REVIEW"),
-                        "confirmed": sum(1 for t in txs if t["verification_status"] == "CONFIRMED"),
-                        "duplicates": sum(1 for t in txs if t["verification_status"] == "DUPLICATE_CANDIDATE"),
-                    },
-                    "transactions": txs[:25],
-                })
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -1310,7 +1058,7 @@ def main() -> int:
     args = parser.parse_args()
 
     httpd, _ = create_server(Path(args.db), port=args.port)
-    print(f"FINEX Web UX Local activo en: http://127.0.0.1:{args.port} (solo localhost, datos sintéticos)")
+    print(f"FINEX {(LAB_ROOT / 'VERSION').read_text().strip()} · http://127.0.0.1:{args.port} · {args.db}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

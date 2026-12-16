@@ -111,6 +111,7 @@ class DeepSeekProvider(LLMProvider):
             ],
             "temperature": 0,
             "max_tokens": 350,
+            "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"},
         }
         req = urllib.request.Request(

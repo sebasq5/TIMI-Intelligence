@@ -91,11 +91,37 @@ def _extract_summary_cents(text: str, label_re: str) -> int | None:
     return _parse_cents_token(m.group(1)) if m else None
 
 
+def _parse_amount_cents(amt_str: str) -> int | None:
+    """Parse amount string to cents, handling optional - prefix."""
+    if not amt_str:
+        return None
+    negative = amt_str.startswith("-")
+    if negative:
+        amt_str = amt_str[1:]
+    cents = _parse_cents_token(amt_str)
+    if cents is None:
+        return None
+    return -cents if negative else cents
+
+
 def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list[StatementMovement]:
+    """Extract movements from PDF text.
+    
+    Supports two formats:
+    1. Synthetic/standard format (4 cols): DATE  DOC_REF  DESCRIPTION  SIGNED_AMOUNT  RUNNING_BALANCE
+       - Amount is separate column with - for debits (e.g., "-25.00   175.00")
+    2. Banco Pichincha real format (3 cols): DATE  DOC_REF  DESCRIPTION_WITH_EMBEDDED_AMOUNT  RUNNING_BALANCE
+       - Amount embedded at end of description (e.g., "CONSUMO TD INT ... 8.76   405")
+       - Last column is always running balance
+       - Use running balance delta to determine debit/credit (most reliable)
+    """
     movements: list[StatementMovement] = []
     date_prefix = re.compile(r"^(?:(\d{2})/(\d{2})/(20\d{2})|(\d{2})-([a-z]{3})\.?)\b", re.I)
     money_tok = re.compile(rf"^[+-]?\s*(?:USD\$?|US\$|\$)?\s*[+-]?\s*{_AMOUNT_TOKEN}$", re.I)
+    # Pattern to extract amount at end of description (Ecuadorian or standard format)
+    desc_amount_re = re.compile(rf"\s+({_AMOUNT_TOKEN})\s*$")
     idx = 0
+    prev_balance: int | None = None
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -111,37 +137,88 @@ def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list
                 continue
             tx_date = f"{default_year:04d}-{mon:02d}-{int(dm.group(4)):02d}"
         cols = [c.strip() for c in re.split(r"\s{2,}", line[dm.end():].strip()) if c.strip()]
-        if len(cols) < 3:
+        if len(cols) < 2:
             continue
-        money_vals: list[tuple[str, int]] = []
-        while cols and len(money_vals) < 2:
-            mm = money_tok.match(cols[-1])
-            if not mm:
-                break
-            parsed = _parse_cents_token(mm.group(1))
-            if parsed is None:
-                break
-            money_vals.insert(0, (cols.pop(), parsed))
-        if not money_vals or not cols:
-            continue
-        amt_str, amt = money_vals[0]
-        bal = money_vals[1][1] if len(money_vals) == 2 else None
+        
+        # Check if last column is running balance
+        bal = None
+        last_col = cols[-1]
+        mm_bal = money_tok.match(last_col)
+        if mm_bal:
+            bal = _parse_cents_token(mm_bal.group(1))
+            cols.pop()  # Remove balance from cols
+        
+        # Now determine format based on remaining columns
         doc_ref = ""
-        desc_parts: list[str] = []
-        for c in cols:
-            if not doc_ref and re.fullmatch(r"[A-Za-z0-9-]{4,20}", c):
-                doc_ref = c
-            elif not re.fullmatch(r"\d{1,3}", c):
-                desc_parts.append(c)
-        if not doc_ref:
+        desc = ""
+        amt_cents = 0
+        amt_str = ""
+        is_debit = False
+        
+        # Format 1: [doc_ref, description, signed_amount] - synthetic/standard format
+        # Check if the last remaining column is a signed amount (e.g., "-25.00")
+        if len(cols) >= 3:
+            possible_amt_col = cols[-1]
+            mm_amt = money_tok.match(possible_amt_col)
+            if mm_amt:
+                # Extract signed amount using helper that handles negative prefix
+                amt_cents = _parse_amount_cents(possible_amt_col)
+                if amt_cents is not None:
+                    amt_str = possible_amt_col
+                    is_debit = amt_cents < 0  # Negative means debit
+                    cols.pop()  # Remove amount column
+                    # Remaining: [doc_ref, description]
+                    for c in cols:
+                        if not doc_ref and re.fullmatch(r"[A-Za-z0-9-]{4,20}", c):
+                            doc_ref = c
+                        else:
+                            desc = c
+        
+        if amt_cents == 0:
+            # Format 2: [doc_ref, description_with_embedded_amount] - Banco Pichincha real
+            full_desc = " ".join(cols)
+            # First, find doc_ref (alphanumeric code 4-20 chars)
+            for c in cols:
+                if not doc_ref and re.fullmatch(r"[A-Za-z0-9-]{4,20}", c):
+                    doc_ref = c
+            
+            # Extract amount from end of full description
+            m = desc_amount_re.search(full_desc)
+            if m:
+                amt_cents_raw = _parse_cents_token(m.group(1))
+                if amt_cents_raw is not None:
+                    amt_cents = amt_cents_raw
+                    amt_str = m.group(1)
+                    # Remove amount from description
+                    desc_text = full_desc[:m.start()].strip()
+                    if doc_ref and desc_text.startswith(doc_ref):
+                        desc_text = desc_text[len(doc_ref):].strip()
+                    desc = desc_text
+            
+            # Determine debit/credit using running balance (most reliable)
+            if bal is not None and prev_balance is not None:
+                # Use balance change: if balance decreased, it's a debit
+                is_debit = bal < prev_balance
+            elif amt_cents is not None and amt_cents < 0:
+                is_debit = True
+            else:
+                # Fall back to keyword matching
+                desc_low = desc.lower()
+                is_debit = any(
+                    k in desc_low
+                    for k in (
+                        "debito", "débito", "retiro", "pago", "compra", "comision", "comisión",
+                        "consumo", "impuesto", "retencion", "retención", "isd", "ivasd",
+                        "transferencia interbancaria enviada", "transferencia enviada"
+                    )
+                )
+        
+        if not doc_ref or amt_cents == 0:
             continue
-        desc = " ".join(desc_parts) or "Movimiento bancario"
-        desc_low = desc.lower()
-        is_debit = "-" in amt_str or any(
-            k in desc_low for k in ("debito", "débito", "retiro", "pago", "compra", "comision", "comisión")
-        )
-        signed = -amt if is_debit else amt
-        is_internal = any(k in desc_low for k in ("entre cuentas", "recarga de saldo", "cuenta propia"))
+        
+        desc = desc or "Movimiento bancario"
+        signed = -abs(amt_cents) if is_debit else abs(amt_cents)
+        is_internal = any(k in desc.lower() for k in ("entre cuentas", "recarga de saldo", "cuenta propia", "transferencia entre cuentas"))
         idx += 1
         movements.append(
             StatementMovement(
@@ -149,12 +226,15 @@ def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list
                 tx_date=tx_date,
                 doc_ref=doc_ref,
                 description=desc[:120],
-                amount_cents=amt,
-                signed_cents=signed,
+                amount_cents=abs(amt_cents),  # Store as positive cents
+                signed_cents=signed,  # Already signed (+/-)
                 running_balance_cents=bal,
                 is_internal_transfer=is_internal,
             )
         )
+        # Update prev_balance for next iteration if we have a balance
+        if bal is not None:
+            prev_balance = bal
     return movements
 
 

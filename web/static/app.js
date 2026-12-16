@@ -70,10 +70,13 @@
   }
 
   function setView(viewName) {
+    const review = currentSpace === "personal" && viewName === "review";
+    if (review) viewName = "sources";
     currentView = viewName;
     document.querySelectorAll(".view").forEach((el) => {
       el.classList.toggle("active", el.id === `view-${viewName}`);
     });
+    if (review) $("txSummary").scrollIntoView();
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       if (btn.dataset.view === viewName) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
@@ -235,10 +238,11 @@
 
       const badge = document.createElement("span");
       badge.className = `badge ${badgeClass(h.status)}`;
-      badge.textContent = h.status_label || h.status || "Información";
+      badge.textContent = (h.status_label || h.status || "Información").replace("PARTIAL", "Datos parciales");
       bot.appendChild(badge);
 
       const body = document.createElement("div");
+      body.className = "reply-text";
       body.textContent = h.natural_reply || "";
       bot.appendChild(body);
 
@@ -277,11 +281,58 @@
     if (wasNearBottom) box.scrollTop = box.scrollHeight;
   }
 
+  fetch("/api/runtime").then(r => r.json()).then(d => {
+    $("providerConfig").textContent = `FINEX v${d.version} · Proveedor personal: ${d.provider === "deepseek" ? "DeepSeek" : d.provider} · ${d.model} · Envío de resultados financieros: ${d.financial_egress ? "permitido" : "bloqueado"}`;
+  });
+  let jobTimer;
+  function renderJob(job, connected) {
+    $("neuralChoice").hidden = !connected || currentSpace !== "personal";
+    clearTimeout(jobTimer);
+    const active = job && ["idle","running","paused"].includes(job.status);
+    $("jobState").textContent = !connected ? "Conecta Google para empezar." : !job ? "Lista para iniciar." :
+      `${job.status} · Encontrados: ${job.found} · Procesados: ${job.processed} · Existentes: ${job.skipped_existing} · Errores: ${job.errors}`;
+    for (const b of $("historyControls").querySelectorAll("button")) {
+      const action = b.dataset.job;
+      b.disabled = !connected || !(action === "start" ? !active : action === "cancel" ? active :
+        job?.status === (action === "pause" ? "running" : "paused"));
+    }
+    if (active) jobTimer = setTimeout(async () => {
+      try {
+        const r = await fetch("/api/personal/historical/status");
+        const {state} = await r.json();
+        if (currentSpace !== "personal") return;
+        if (["idle","running","paused"].includes(state?.status)) renderJob(state, true);
+        else await loadPersonalState();
+      } catch (_) { $("jobState").textContent = "No se pudo actualizar el progreso. Recarga la página."; }
+    }, 2000);
+  }
+  renderJob(null, false);
+  $("historyControls").addEventListener("click", async e => {
+    const action = e.target.dataset.job;
+    if (!action) return;
+    const start = action === "start";
+    if (start && !confirm("¿Autorizar la lectura de los últimos 90 días de Banco Pichincha y Deuna e importar para revisión manual?")) return;
+    e.target.disabled = true;
+    try {
+      const r = await fetch("/api/personal/historical/" + (start ? "start" : "control"), {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(start ? {} : {action})
+      });
+      const d = await r.json();
+      if (!r.ok) showToast(d.error);
+      else renderJob(d.state, true);
+    } finally { await loadPersonalState(); }
+  });
+
   async function loadPersonalState() {
     const listBox = $("personalTxList");
     try {
       const r = await fetch("/api/personal/status");
+      if (currentSpace !== "personal") return;
       if (!r.ok) {
+        renderJob(null, false);
+        personalHistory = [];
+        $("txSummary").textContent = $("personalQuotaText").textContent = "";
+        $("sessionNotice").textContent = "Conecta Google en Cuentas y Gmail para acceder a tus datos personales.";
         $("gmailStatusText").textContent = "Estado: Desconectado (conecta tu cuenta de Google).";
         if (currentSpace === "personal") {
           $("homeHeading").textContent = "Modo Personal (Sin conectar)";
@@ -289,29 +340,32 @@
           $("kpiIncome").textContent = "Sin conectar";
           $("kpiExpenses").textContent = "Sin conectar";
           $("kpiFlow").textContent = "Sin conectar";
+          renderBudget(null);
+          $("categoryChart").textContent = "Conecta tu cuenta para consultar información personal.";
+          $("categoryAltText").textContent = "";
           renderHistory(personalHistory);
         }
         if (listBox) listBox.textContent = "Conecta tu cuenta de Google para importar y revisar movimientos.";
         return;
       }
       const d = await r.json();
+      if (currentSpace !== "personal") return;
+      renderJob(d.historical, d.oauth.connected);
+      $("sessionNotice").textContent = "Sesión personal activa";
       $("gmailStatusText").textContent = `Conectado como ${d.email} (gmail.readonly)`;
       const qc = d.quota_and_consent || {};
-      $("personalQuotaText").textContent = `Cuota acumulada: ${qc.used_messages || 0} / ${qc.max_messages || 25} correos · Consentimiento: ${qc.consent_active ? "ACTIVO" : "Pendiente"}`;
+      $("personalQuotaText").textContent = `Piloto: ${qc.used_messages >= qc.max_messages ? "agotado" : "disponible"} · La sincronización histórica tiene alcance independiente · Consentimiento: ${qc.consent_active ? "ACTIVO" : "Pendiente"}`;
 
       if (currentSpace === "personal") {
         $("homeHeading").textContent = `Hola (${d.email})`;
-        $("clockPill").textContent = "Modo Personal · Datos importados";
-        const txs = d.transactions || [];
-        const confExp = txs.filter((t) => t.verification_status === "CONFIRMED" && t.tx_type === "EXPENSE");
-        const confInc = txs.filter((t) => t.verification_status === "CONFIRMED" && t.tx_type === "INCOME");
-        const sumE = confExp.reduce((a, b) => a + (b.amount_cents || 0), 0);
-        const sumI = confInc.reduce((a, b) => a + (b.amount_cents || 0), 0);
-        $("kpiIncome").textContent = confInc.length ? fmtUsd(sumI) : "Sin datos";
-        $("kpiExpenses").textContent = confExp.length ? fmtUsd(sumE) : "Sin datos";
-        $("kpiFlow").textContent = (confInc.length || confExp.length) ? fmtUsd(sumI - sumE) : "Sin datos";
+        const summary = d.summary;
+        $("clockPill").textContent = summary ? `${summary.start} a ${summary.end}${summary.partial ? " · Datos parciales" : ""}` : "Sin datos conciliados";
+        if (summary?.partial) $("kpiExpensesNote").textContent = "Datos parciales. Faltan filas de extractos por conciliar.";
+        $("kpiIncome").textContent = summary ? fmtUsd(summary.income) : "Sin datos";
+        $("kpiExpenses").textContent = summary ? fmtUsd(summary.expense) : "Sin datos";
+        $("kpiFlow").textContent = summary ? fmtUsd(summary.income-summary.expense) : "Sin datos";
         renderBudget(null);
-        $("categoryChart").textContent = "Sin datos por categoría en modo personal todavía.";
+        $("categoryChart").textContent = summary?.categories.map(c => c.description + " " + fmtUsd(c.amount_cents)).join(" · ") || "Sin gastos cuantificables.";
         $("categoryAltText").textContent = "";
         renderHistory(personalHistory);
       }
@@ -319,6 +373,7 @@
       if (listBox) {
         listBox.textContent = "";
         const txs = d.transactions || [];
+        $("txSummary").textContent = "";
         if (!txs.length) {
           listBox.textContent = "No hay movimientos importados todavía.";
           return;
@@ -326,6 +381,7 @@
         const pendingEligible = txs.filter(
           (tx) => tx.verification_status === "PENDING_REVIEW" && typeof tx.amount_cents === "number"
         );
+        $("txSummary").textContent = `${txs.length} registros · ${txs.filter(t => t.verification_status === "PENDING_REVIEW").length} pendientes · Posibles duplicados: ${txs.filter(t => t.verification_status === "DUPLICATE_CANDIDATE").length}`;
         if (pendingEligible.length > 1) {
           const bulkBar = document.createElement("div");
           bulkBar.className = "quick-actions";
@@ -439,11 +495,18 @@
           listBox.appendChild(row);
         }
       }
-    } catch (_) {}
+    } catch (_) { showToast("No se pudo cargar la información personal."); }
   }
 
   async function loadDashboard() {
+    const personal = currentSpace === "personal";
+    $("budgetCard").hidden = personal;
+    $("homePeriod").textContent = personal ? "Últimos tres meses · Solo movimientos con fecha fiable." : "Datos de demostración · diciembre de 2026.";
+    $("kpiExpensesNote").textContent = personal ? "Se excluyen las posibles coincidencias." : "Calculado sobre registros verificados.";
     if (currentSpace === "personal") {
+      ++dashboardSeq;
+      activeFetchController?.abort();
+      if (currentView === "review") setView("review");
       await loadPersonalState();
       return;
     }
@@ -594,19 +657,28 @@
 
     try {
       if (currentSpace === "personal") {
-        const r = await fetch("/api/personal/chat", {
+        const greeting = /^(hola|buenos días|buenas tardes|buenas noches)[!.¿?¡ ]*$/iu.test(trimmed);
+        const r = await fetch(greeting ? "/api/greeting" : "/api/personal/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: trimmed }),
+          body: JSON.stringify(greeting ? {} : { message: trimmed, use_agent: $("useNeural").checked }),
         });
         const d = await r.json();
+        if (currentSpace !== "personal") return;
+        if (r.status === 403) {
+          await loadPersonalState();
+          showToast("Vuelve a conectar Google en Cuentas y Gmail.");
+          return;
+        }
+        if (greeting && d.provider === "local" && !$("neuralChoice").hidden) await loadPersonalState();
         inp.value = "";
+        $("useNeural").checked = false;
         personalHistory.push({
           user: trimmed,
           mode: "personal",
           natural_reply: d.natural_reply || d.error || "Sin respuesta",
           status: d.status || "INFO",
-          status_label: d.status || "Personal",
+          status_label: d.provider ? [d.provider, d.model, d.status].filter(Boolean).join(" · ") : d.status || "Personal",
           wall_ms: 0,
           technical_details: d,
         });
@@ -825,6 +897,13 @@
   if (spaceSel) {
     spaceSel.addEventListener("change", (e) => {
       currentSpace = e.target.value;
+      $("sessionNotice").textContent = "";
+      if (currentSpace === "demo") {
+        clearTimeout(jobTimer);
+        $("personalTxList").replaceChildren();
+        $("txSummary").textContent = $("gmailStatusText").textContent = $("personalQuotaText").textContent = "";
+        renderJob(null, false);
+      }
       loadDashboard();
     });
   }
@@ -875,4 +954,18 @@
   } catch (_) {}
 
   loadDashboard();
+})();
+
+/* === TIMI Theme Toggle & Friendly Greeting === */
+(function initTimiUX() {
+  const savedTheme = localStorage.getItem("timi_theme");
+  if (savedTheme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("timi_theme", next);
+    });
+  }
 })();

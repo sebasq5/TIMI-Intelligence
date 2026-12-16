@@ -534,22 +534,118 @@ class PersonalSyncStore:
         from contracts.types import AgentStatus, AllowedIntent
 
         n = _norm(question)
-        if re.fullmatch(r"(hola|buenos dias|buenas tardes|buenas noches|hey|saludos)[!.,?]*", n):
-            return {"status": "INFO", "intent": "GREETING", "natural_reply": "¡Hola! Estás en tu modo personal de FINEX. Pregúntame por tus movimientos confirmados."}
+        if re.fullmatch(
+            r"(hola|buenos dias|buenas tardes|buenas noches|hey|saludos)[!.,?]*", n
+        ):
+            return {
+                "status": "INFO",
+                "intent": "GREETING",
+                "natural_reply": "¡Hola! Estás en tu modo personal de FINEX. Pregúntame por tus movimientos confirmados.",
+            }
         if re.fullmatch(r"(gracias|muchas gracias)[!.,?]*", n):
-            return {"status": "INFO", "intent": "THANKS", "natural_reply": "¡Con gusto!"}
+            return {
+                "status": "INFO",
+                "intent": "THANKS",
+                "natural_reply": "¡Con gusto!",
+            }
 
-        ref = _dt.date.fromisoformat(ref_date_iso) if ref_date_iso else _dt.datetime.now(GUAYAQUIL_TZ).date()
-        confirmed = [t for t in self.list_transactions(owner_id, "CONFIRMED") if t["amount_cents"] is not None and t["tx_date"]]
-        pending_count = len(self.list_transactions(owner_id, "PENDING_REVIEW")) + len(self.list_transactions(owner_id, "DUPLICATE_CANDIDATE"))
+        ref = (
+            _dt.date.fromisoformat(ref_date_iso)
+            if ref_date_iso
+            else _dt.datetime.now(GUAYAQUIL_TZ).date()
+        )
+        from finance.personal_intelligence import PersonalFinancialIntelligence
+        from finance.canonical import category as canonical_category
+
+        def project(start, stop, intent, category=None, entity=None):
+            end = (_dt.date.fromisoformat(stop) - _dt.timedelta(days=1)).isoformat()
+            snap = PersonalFinancialIntelligence(self.db_path).snapshot(
+                owner_id, start, end
+            )
+            audit = snap["audit"]
+            if audit["errors"]:
+                return dict(
+                    status="INCONSISTENT",
+                    audit=audit,
+                    natural_reply="No se pudo conciliar el conjunto. Revisa los detalles técnicos.",
+                )
+            kind = "INCOME" if intent == "TOTAL_INCOME" else "EXPENSE"
+            rows = [
+                r
+                for r in snap["records"]
+                if r["tx_type"] == kind
+                and (not category or r["category"] == canonical_category(category))
+                and (not entity or r["entity"] == entity)
+            ]
+            u = snap["provisional_and_uncertainty"]
+            result = dict(
+                intent=intent,
+                period_start=start,
+                period_end=stop,
+                category=category,
+                entity=entity,
+                pending_count=u["pending_review_count"]
+                + u["duplicate_candidates_count"],
+                audit=audit,
+            )
+            if intent == "TOTAL_EXPENSES":
+                self._last_context[owner_id] = result.copy()
+            label = "ingresos" if kind == "INCOME" else "gastos"
+            note = (
+                " Cobertura parcial de extractos. Hay diferencias con las cabeceras."
+                if audit["gaps"]
+                else ""
+            )
+            if u["uncertain_dates"]:
+                note += f" Fuera del cálculo: {u['uncertain_dates']} registros sin fecha fiable."
+            if not rows:
+                return dict(
+                    result,
+                    status="NO_DATA",
+                    natural_reply=f"No hay {label} cuantificables en el período y filtros solicitados."
+                    + note,
+                )
+            if intent == "TOP_MERCHANT":
+                from collections import Counter
+
+                amounts = Counter()
+                for row in rows:
+                    amounts[row["merchant"] or "Sin identificar"] += row["amount_cents"]
+                name, total = amounts.most_common(1)[0]
+                result["merchant"] = name
+                label = f"gastos en {name} (mayor importe agrupado)"
+            else:
+                total = sum(r["amount_cents"] for r in rows)
+            return dict(
+                result,
+                status="PARTIAL" if audit["gaps"] else "VERIFIED",
+                count=len(rows),
+                exact_amount_cents=total,
+                natural_reply=f"Subtotal de {label} del {start} al {end}: {fmt_usd(total)}."
+                + note,
+            )
 
         # Isolated per-owner follow-up context
         prev = self._last_context.get(owner_id)
         if prev and re.search(r"\b(y\s+la\s+semana\s+anterior|semana\s+pasada)\b", n):
             mon = ref - _dt.timedelta(days=ref.weekday() + 7)
-            return self._eval_personal_expenses(owner_id, confirmed, pending_count, mon.isoformat(), (mon + _dt.timedelta(days=7)).isoformat(), prev.get("category"), prev.get("entity"))
-        if prev and re.search(r"\b(y\s+solo\s+en\s+alimentacion|solo\s+en\s+alimentacion)\b", n):
-            return self._eval_personal_expenses(owner_id, confirmed, pending_count, prev["period_start"], prev["period_end"], "alimentacion", prev.get("entity"))
+            return project(
+                mon.isoformat(),
+                (mon + _dt.timedelta(days=7)).isoformat(),
+                "TOTAL_EXPENSES",
+                prev.get("category"),
+                prev.get("entity"),
+            )
+        if prev and re.search(
+            r"\b(y\s+solo\s+en\s+alimentacion|solo\s+en\s+alimentacion)\b", n
+        ):
+            return project(
+                prev["period_start"],
+                prev["period_end"],
+                "TOTAL_EXPENSES",
+                "alimentacion",
+                prev.get("entity"),
+            )
 
         if "duplicad" in n:
             dups = self.list_transactions(owner_id, "DUPLICATE_CANDIDATE")
@@ -562,27 +658,32 @@ class PersonalSyncStore:
 
         if "comercio" in n and any(w in n for w in ("mas", "mayor")):
             # Use the same calendar and category rules as the expense query.
-            parsed_top = interpret_spanish_query("gastos " + question, clock_date=ref.isoformat())
-            if parsed_top.status in (AgentStatus.CLARIFICATION_REQUIRED, AgentStatus.OUT_OF_SCOPE):
-                return {"status": parsed_top.status.value, "intent": None, "natural_reply": parsed_top.note}
+            parsed_top = interpret_spanish_query(
+                "gastos " + question, clock_date=ref.isoformat()
+            )
+            if parsed_top.status in (
+                AgentStatus.CLARIFICATION_REQUIRED,
+                AgentStatus.OUT_OF_SCOPE,
+            ):
+                return {
+                    "status": parsed_top.status.value,
+                    "intent": None,
+                    "natural_reply": parsed_top.note,
+                }
             start, end = parsed_top.period_start, parsed_top.period_end
-            entity = "deuna" if "deuna" in n else ("banco_pichincha" if "pichincha" in n else None)
-            by_m: dict[str, int] = {}
-            for t in confirmed:
-                if (t["tx_type"] == "EXPENSE" and start <= t["tx_date"] < end
-                    and (entity is None or t["entity"] == entity)
-                    and (parsed_top.category is None or t["category"] == parsed_top.category)):
-                    by_m[t["merchant"]] = by_m.get(t["merchant"], 0) + int(t["amount_cents"])
-            if not by_m:
-                return {"status": "NO_DATA", "intent": "TOP_MERCHANT", "natural_reply": "No hay gastos confirmados en el período y filtros solicitados."}
-            top_m, top_c = max(by_m.items(), key=lambda x: x[1])
-            return {"status": "VERIFIED", "intent": "TOP_MERCHANT", "merchant": top_m,
-                    "period_start":start,"period_end":end,"category":parsed_top.category,
-                    "exact_amount_cents": top_c, "natural_reply": f"El comercio con mayor gasto confirmado en el período es '{top_m}' ({fmt_usd(top_c)})."}
+            entity = (
+                "deuna"
+                if "deuna" in n
+                else ("banco_pichincha" if "pichincha" in n else None)
+            )
+            return project(start, end, "TOP_MERCHANT", parsed_top.category, entity)
 
         # Use FINEX Intelligence controlled Spanish interpreter for strict period/category/intent resolution
         parsed = interpret_spanish_query(question, clock_date=ref.isoformat())
-        if parsed.status in (AgentStatus.CLARIFICATION_REQUIRED, AgentStatus.OUT_OF_SCOPE):
+        if parsed.status in (
+            AgentStatus.CLARIFICATION_REQUIRED,
+            AgentStatus.OUT_OF_SCOPE,
+        ):
             return {
                 "status": parsed.status.value,
                 "intent": None,
@@ -590,73 +691,16 @@ class PersonalSyncStore:
             }
 
         p_start, p_end = parsed.period_start, parsed.period_end
-        entity = "deuna" if "deuna" in n else ("banco_pichincha" if "pichincha" in n else None)
+        entity = (
+            "deuna"
+            if "deuna" in n
+            else ("banco_pichincha" if "pichincha" in n else None)
+        )
 
-        if parsed.intent == AllowedIntent.TOTAL_INCOME:
-            eligible = [t for t in confirmed if t["tx_type"] == "INCOME" and p_start <= t["tx_date"] < p_end and (entity is None or t["entity"] == entity)]
-            if not eligible:
-                return {"status": "NO_DATA", "intent": "TOTAL_INCOME", "period_start": p_start, "period_end": p_end, "pending_count": pending_count, "natural_reply": f"No hay ingresos confirmados importados del {p_start} al {p_end} (excl.)."}
-            total = sum(int(t["amount_cents"]) for t in eligible)
-            return {"status": "VERIFIED", "intent": "TOTAL_INCOME", "period_start": p_start, "period_end": p_end, "exact_amount_cents": total, "count": len(eligible), "pending_count": pending_count, "natural_reply": f"Subtotal de ingresos confirmados importados del {p_start} al {p_end} (excl.): {fmt_usd(total)} ({len(eligible)} movimientos)."}
-
-        if parsed.intent == AllowedIntent.TOTAL_EXPENSES:
-            return self._eval_personal_expenses(owner_id, confirmed, pending_count, p_start, p_end, parsed.category, entity)
-
-        return {
-            "status": "CLARIFICATION_REQUIRED",
-            "intent": None,
-            "natural_reply": "Consulta no soportada en modo personal todavía. Puedes consultar gastos, ingresos, comercio principal o duplicados por período.",
-        }
-
-    def _eval_personal_expenses(
-        self,
-        owner_id: str,
-        confirmed: list[dict[str, Any]],
-        pending_count: int,
-        p_start: str,
-        p_end: str,
-        category: str | None,
-        entity: str | None,
-    ) -> dict[str, Any]:
-        eligible = [
-            t for t in confirmed
-            if t["tx_type"] == "EXPENSE"
-            and p_start <= t["tx_date"] < p_end
-            and (category is None or t["category"] == category)
-            and (entity is None or t["entity"] == entity)
-        ]
-        self._last_context[owner_id] = {
-            "period_start": p_start,
-            "period_end": p_end,
-            "category": category,
-            "entity": entity,
-        }
-        if not eligible:
-            return {
-                "status": "NO_DATA",
-                "intent": "TOTAL_EXPENSES",
-                "period_start": p_start,
-                "period_end": p_end,
-                "category": category,
-                "entity": entity,
-                "pending_count": pending_count,
-                "natural_reply": f"No hay gastos confirmados importados del {p_start} al {p_end} (excl.) ({pending_count} pendientes de revisión).",
-            }
-        total = sum(int(t["amount_cents"]) for t in eligible)
-        # Independent verification check
-        ref_sum = sum(int(t["amount_cents"]) for t in confirmed if t["id"] in {e["id"] for e in eligible})
-        assert total == ref_sum
-        ent_txt = f" mediante {entity.replace('_', ' ').title()}" if entity else ""
-        cat_txt = f" en {category}" if category else ""
-        return {
-            "status": "VERIFIED",
-            "intent": "TOTAL_EXPENSES",
-            "period_start": p_start,
-            "period_end": p_end,
-            "category": category,
-            "entity": entity,
-            "exact_amount_cents": total,
-            "count": len(eligible),
-            "pending_count": pending_count,
-            "natural_reply": f"Subtotal de gastos confirmados importados{ent_txt}{cat_txt} del {p_start} al {p_end} (excl.): {fmt_usd(total)} ({len(eligible)} movimientos; no representa saldo bancario).",
-        }
+        if parsed.intent in (AllowedIntent.TOTAL_INCOME, AllowedIntent.TOTAL_EXPENSES):
+            return project(p_start, p_end, parsed.intent.value, parsed.category, entity)
+        return dict(
+            status="CLARIFICATION_REQUIRED",
+            intent=None,
+            natural_reply="¿Qué período te interesa?",
+        )
