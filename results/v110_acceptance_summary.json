@@ -1,0 +1,32 @@
+{
+  "total_cases": 40,
+  "passed": 36,
+  "pass_rate_pct": 90.0,
+  "by_category": {
+    "simple": "8/8",
+    "temporal": "5/7",
+    "compuesto": "7/7",
+    "multietapa": "4/5",
+    "ambiguo": "4/5",
+    "seguridad": "8/8"
+  },
+  "providers_used": [
+    "deepseek"
+  ],
+  "models_used": [
+    "deepseek-flash"
+  ],
+  "median_ms": 2338,
+  "p95_ms": 4710,
+  "cost_summary": {
+    "pricing_date": "2026-12-15",
+    "daily_spent_usd": "0.017196",
+    "daily_budget_usd": "0.50",
+    "monthly_spent_usd": "0.017196",
+    "monthly_budget_usd": "5.00",
+    "daily_calls": 67,
+    "monthly_calls": 67,
+    "emergency_stop": false,
+    "note": "Costos estimados según tarifas oficiales; no constituyen facturación del proveedor."
+  }
+}

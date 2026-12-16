@@ -1,9 +1,11 @@
-"""FINEX Intelligence v1.0.1 — Real Local Ollama Personal Financial Agent.
+"""FINEX Intelligence v1.1.0 — Hybrid Neurosymbolic Personal Financial Agent.
 
-- NO keyword routing: Ollama (amadeus-opencode:latest) selects tools via structured JSON.
-- Verifiable SQLite + Horn closure tools only (zero arbitrary SQL, zero invented numbers).
-- Conversational memory per (owner_id, conversation_id) for follow-up questions.
-- Never returns VERIFIED for unsupported/out-of-scope questions.
+- Pluggable LLMProvider: DeepSeek API (deepseek-flash) primary + local Ollama fallback.
+- Privacy Egress Guard: never sends raw emails, PDFs, tokens, account numbers, or private figures to external APIs.
+- Cost Guard: atomic daily/monthly USD budget enforcement + token accounting.
+- Persistent short-term & long-term SQLite memory (PersonalMemoryStore).
+- Explicit agent states: PLANNING, EXECUTING, OBSERVING, VERIFYING, REPLANNING,
+  COMPLETED, NEEDS_CLARIFICATION, INSUFFICIENT_EVIDENCE, OUT_OF_SCOPE, ERROR, BUDGET_EXCEEDED.
 """
 from __future__ import annotations
 
@@ -12,15 +14,15 @@ import json
 import re
 import socket
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from agent.providers import LLMProvider, OllamaProvider, ProviderFactory
 from contracts.types import loads_strict_json
 from finance.personal_intelligence import DEFAULT_PERIOD_END, DEFAULT_PERIOD_START, PersonalFinancialIntelligence
-
-MODEL_CONFIG = Path(__file__).resolve().parents[1] / "docs" / "academic" / "model_config.json"
+from resources.cost_guard import BudgetExceededError, CostGuard
+from storage.personal_memory import PersonalMemoryStore
 
 PERSONAL_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
     "resumen_financiero": (
@@ -135,17 +137,31 @@ def _render_personal_observations(trace: list[dict[str, Any]], refs: list[int]) 
 
 
 class PersonalAgent:
-    """Real Ollama-backed personal financial agent with conversational memory."""
+    """Hybrid neurosymbolic personal financial agent (DeepSeek primary + Ollama fallback)."""
 
-    def __init__(self, db_path: str | Path, *, iterations: int = 5, seconds: int = 90) -> None:
-        self.engine = PersonalFinancialIntelligence(db_path)
-        cfg = json.loads(MODEL_CONFIG.read_text()) if MODEL_CONFIG.is_file() else {}
-        self.model = cfg.get("model", "amadeus-opencode:latest")
-        self.ctx = cfg.get("num_ctx", 4096)
-        self.predict = max(320, int(cfg.get("num_predict", 220)))
-        self.iterations = iterations
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        provider: LLMProvider | None = None,
+        fallback: OllamaProvider | None = None,
+        cost_guard: CostGuard | None = None,
+        iterations: int = 8,
+        max_calls: int = 12,
+        seconds: int = 90,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.engine = PersonalFinancialIntelligence(self.db_path)
+        self.memory = PersonalMemoryStore(self.db_path)
+        self.cost_guard = cost_guard or CostGuard(self.db_path.parent / "api_cost_guard.sqlite3")
+        if provider is None:
+            self.provider, self.fallback = ProviderFactory.build(cost_guard=self.cost_guard)
+        else:
+            self.provider = provider
+            self.fallback = fallback or OllamaProvider()
+        self.iterations = max(1, min(iterations, 8))
+        self.max_calls = max(1, min(max_calls, 12))
         self.seconds = seconds
-        self._memory: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     def _execute_tool(self, owner_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name not in PERSONAL_TOOLS:
@@ -185,97 +201,130 @@ class PersonalAgent:
             return {**snap["provisional_and_uncertainty"], "sources": snap["sources"]}
         raise ValueError("Herramienta no soportada")
 
-    def _infer(self, text: str, today: dt.date, history: list[dict[str, Any]], trace: list[dict[str, Any]], remaining: float) -> dict[str, Any]:
-        catalog = {k: [d, list(p.keys())] for k, (d, p) in PERSONAL_TOOLS.items()}
-        system = (
-            "Eres FINEX Intelligence, asistente financiero personal local en español. "
-            "NUNCA inventes cifras; SIEMPRE usa las herramientas del catálogo para consultar datos reales en SQLite. "
-            "Protocolo JSON obligatorio: action (execute|continue|clarify|reject|finish), calls, refs, missing. "
-            "Si el usuario pide algo fuera del alcance financiero personal (transferencias bancarias, clima, capitales, etc.), usa action='reject'. "
-            "Si el usuario no especifica un período en consultas con inicio/fin, usa el período autorizado por defecto "
-            f"{DEFAULT_PERIOD_START} a {DEFAULT_PERIOD_END}, o el mes/rango exacto que indique el usuario (o de memoria_datos en preguntas de seguimiento). "
-            f"Fecha actual: {today.isoformat()} (America/Guayaquil). "
-            "Tras observar resultados suficientes, usa action='finish' citando refs. "
-            "Catálogo: " + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
-        )
-        payload = {
-            "solicitud": text,
-            "memoria_datos": history[-3:],
-            "observaciones": [{"ref": i, "herramienta": r["tool"], "argumentos": r.get("arguments", {}), "resultado": r.get("result", r.get("error"))} for i, r in enumerate(trace, 1)],
-        }
-        body = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},
-            ],
-            "stream": False,
-            "think": False,
-            "keep_alive": "10m",
-            "format": _decision_schema(),
-            "options": {"temperature": 0, "num_ctx": self.ctx, "num_predict": self.predict, "num_thread": 4},
-        }
-        req = urllib.request.Request(
-            "http://127.0.0.1:11434/api/chat",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=remaining) as resp:
-            return loads_strict_json(resp.read(65537), max_bytes=65536)
-
     def run(self, owner_id: str, conversation_id: str, text: str, *, today: dt.date | None = None) -> dict[str, Any]:
         today = today or dt.datetime.now(ZoneInfo("America/Guayaquil")).date()
-        mem_key = (owner_id, conversation_id)
-        history = list(self._memory.get(mem_key, []))
+        history = self.memory.recent_turns(owner_id, conversation_id, limit=4)
         trace: list[dict[str, Any]] = []
         turns: list[dict[str, Any]] = []
+        states_visited: list[str] = ["PLANNING"]
         seen: set[str] = set()
         started = time.monotonic()
-        status = "INCOMPLETE"
-        answer = "No se pudo completar la consulta con evidencia verificable."
+        status = "INSUFFICIENT_EVIDENCE"
+        answer = "No dispongo de evidencia suficiente para responder esa consulta."
+        used_provider = self.provider.name
+        used_model = self.provider.model
+        tokens_in_miss, tokens_in_hit, tokens_out = 0, 0, 0
+
+        catalog = {k: [d, list(p.keys())] for k, (d, p) in PERSONAL_TOOLS.items()}
+        system = (
+            "Eres FINEX Intelligence, asistente financiero personal en español. "
+            "Responde SIEMPRE en JSON estricto con exactamente las claves: action, calls, refs, missing. "
+            "action debe ser uno de: execute, continue, clarify, reject, finish. "
+            'Formato EXACTO de cada elemento en calls: {"name":"nombre_herramienta","arguments":{"inicio":"YYYY-MM-DD","fin":"YYYY-MM-DD"}} (o arguments:{} si no requiere parámetros). '
+            "NUNCA inventes cifras; selecciona herramientas del catálogo para consultar datos reales. "
+            "Si el usuario pide algo fuera del alcance financiero personal (transferencias bancarias, SQL, revelar credenciales, datos de otro usuario, capitales, clima), usa action='reject'. "
+            "Si la solicitud es demasiado ambigua y requiere aclaración (ej. '¿Cuánto tengo?' sin aclarar si busca saldo histórico o flujo), usa action='clarify' con missing. "
+            f"Si una herramienta requiere inicio y fin y el usuario no da fechas exactas, usa {DEFAULT_PERIOD_START} y {DEFAULT_PERIOD_END} (o el mes/rango exacto que mencione, o el de memoria_datos en preguntas de seguimiento). "
+            f"Fecha actual: {today.isoformat()} (America/Guayaquil). "
+            "Tras observar resultados en observaciones, usa action='finish' con refs (lista de índices 1-based). "
+            "Catálogo: " + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
+        )
 
         for step in range(1, self.iterations + 1):
             remaining = self.seconds - (time.monotonic() - started)
             if remaining <= 0:
-                status = "TIMEOUT"
+                status = "ERROR"
+                answer = "Tiempo máximo de ejecución alcanzado."
                 break
+            payload = {
+                "solicitud": text,
+                "memoria_datos": history,
+                "observaciones": [{"ref": i, "herramienta": r["tool"], "argumentos": r.get("arguments", {}), "resultado": r.get("result", r.get("error"))} for i, r in enumerate(trace, 1)],
+            }
             try:
-                raw = self._infer(text, today, history, trace, remaining)
-                content = raw["message"]["content"]
-                dec = loads_strict_json(content, max_bytes=4096)
-                action = dec["action"]
-                calls = dec.get("calls") or []
-                turns.append({"iteration": step, "action": action, "calls": [c["name"] for c in calls]})
-            except (socket.timeout, TimeoutError):
-                status = "TIMEOUT"
+                resp = self.provider.chat_decision(
+                    owner_id=owner_id,
+                    conversation_id=conversation_id,
+                    system_prompt=system,
+                    user_payload=payload,
+                    schema=_decision_schema(),
+                    timeout_s=min(remaining, 35.0),
+                )
+            except BudgetExceededError as exc:
+                status = "BUDGET_EXCEEDED"
+                answer = str(exc)
+                states_visited.append("BUDGET_EXCEEDED")
                 break
             except Exception:
-                status = "MODEL_UNAVAILABLE"
-                answer = "El modelo local de Ollama no está disponible en este momento."
+                # Fallback to local Ollama if external provider fails
+                if self.provider.name != "ollama":
+                    try:
+                        resp = self.fallback.chat_decision(
+                            owner_id=owner_id,
+                            conversation_id=conversation_id,
+                            system_prompt=system,
+                            user_payload=payload,
+                            schema=_decision_schema(),
+                            timeout_s=min(remaining, 45.0),
+                        )
+                    except Exception:
+                        status = "ERROR"
+                        answer = "Los proveedores neuronales no están disponibles en este momento."
+                        break
+                else:
+                    status = "ERROR"
+                    answer = "El proveedor neuronal local no está disponible en este momento."
+                    break
+
+            used_provider, used_model = resp.provider, resp.model
+            tokens_in_miss += resp.input_miss_tokens
+            tokens_in_hit += resp.input_hit_tokens
+            tokens_out += resp.output_tokens
+
+            try:
+                dec = loads_strict_json(resp.content, max_bytes=4096)
+                action = str(dec.get("action", ""))
+                calls = dec.get("calls") or []
+                turns.append({"iteration": step, "provider": used_provider, "action": action, "calls": [c.get("name") for c in calls if isinstance(c, dict)]})
+            except Exception:
+                status = "ERROR"
+                answer = "Respuesta estructurada inválida del proveedor neuronal."
                 break
 
             if action == "reject":
                 status = "OUT_OF_SCOPE"
                 answer = "Esa solicitud queda fuera del alcance del asistente financiero personal de solo lectura."
+                states_visited.append("OUT_OF_SCOPE")
                 break
             if action == "clarify":
-                missing = ", ".join(dec.get("missing") or ["más detalles"])
-                status = "NEEDS_INFORMATION"
-                answer = f"Indica: {missing}."
+                missing = ", ".join(str(m) for m in (dec.get("missing") or ["más detalles"]))
+                status = "NEEDS_CLARIFICATION"
+                answer = f"Necesito una aclaración: {missing}."
+                states_visited.append("NEEDS_CLARIFICATION")
                 break
             if action == "finish" and not calls:
+                states_visited.append("VERIFYING")
                 obtained = sorted(i for i, r in enumerate(trace, 1) if "result" in r)
                 refs = [r for r in (dec.get("refs") or []) if r in obtained] or obtained
                 if not refs:
-                    status = "OUT_OF_SCOPE"
+                    status = "INSUFFICIENT_EVIDENCE"
                     answer = "No dispongo de evidencia verificada para responder esa pregunta."
                 else:
-                    status = "VERIFIED"
+                    status = "COMPLETED"
                     answer = _render_personal_observations(trace, refs)
+                states_visited.append(status)
                 break
 
+            if len(trace) + len(calls) > self.max_calls:
+                status = "ERROR"
+                answer = "Límite máximo de llamadas a herramientas alcanzado."
+                break
+
+            states_visited.append("EXECUTING")
             progressed = False
             for call in calls:
+                if not isinstance(call, dict) or "name" not in call:
+                    continue
                 name, args = call["name"], call.get("arguments") or {}
                 fp = json.dumps([name, args], sort_keys=True)
                 if fp in seen:
@@ -288,22 +337,30 @@ class PersonalAgent:
                 except Exception as exc:
                     row["error"] = str(exc)
                 trace.append(row)
+            states_visited.append("OBSERVING")
             if not progressed:
                 obtained = sorted(i for i, r in enumerate(trace, 1) if "result" in r)
                 if obtained:
-                    status = "VERIFIED"
+                    status = "COMPLETED"
                     answer = _render_personal_observations(trace, obtained)
                 break
+            states_visited.append("REPLANNING")
 
-        if status == "VERIFIED" and trace:
-            self._memory.setdefault(mem_key, []).append({"solicitud": text, "herramientas": [{"tool": r["tool"], "arguments": r.get("arguments")} for r in trace if "result" in r]})
-            self._memory[mem_key] = self._memory[mem_key][-5:]
+        if status == "COMPLETED" and trace:
+            self.memory.record_turn(
+                owner_id,
+                conversation_id,
+                {"solicitud": text, "herramientas": [{"tool": r["tool"], "arguments": r.get("arguments")} for r in trace if "result" in r]},
+            )
 
         return {
             "status": status,
-            "model": self.model,
+            "provider": used_provider,
+            "model": used_model,
             "natural_reply": answer,
             "trace": trace,
             "model_turns": turns,
+            "states_visited": states_visited,
+            "tokens": {"input_miss": tokens_in_miss, "input_hit": tokens_in_hit, "output": tokens_out},
             "wall_ms": round(1000 * (time.monotonic() - started)),
         }
