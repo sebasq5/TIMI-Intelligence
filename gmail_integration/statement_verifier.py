@@ -104,7 +104,7 @@ def _parse_amount_cents(amt_str: str) -> int | None:
     return -cents if negative else cents
 
 
-def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list[StatementMovement]:
+def _extract_movements(text: str, entity: str, default_year: int = 2026, opening_balance: int | None = None) -> list[StatementMovement]:
     """Extract movements from PDF text.
     
     Supports two formats:
@@ -121,7 +121,8 @@ def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list
     # Pattern to extract amount at end of description (Ecuadorian or standard format)
     desc_amount_re = re.compile(rf"\s+({_AMOUNT_TOKEN})\s*$")
     idx = 0
-    prev_balance: int | None = None
+    prev_balance: int | None = opening_balance
+    separate_columns = bool(re.search(r"D[eé]bito\s+Cr[eé]dito\s+Saldo", text, re.I))
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -140,6 +141,21 @@ def _extract_movements(text: str, entity: str, default_year: int = 2026) -> list
         if len(cols) < 2:
             continue
         
+        # Reports with explicit debit and credit columns must not be parsed
+        # as a single amount plus balance.
+        if separate_columns and len(cols) >= 5:
+            debit, credit, balance = (_parse_amount_cents(v) for v in cols[-3:])
+            if debit is not None and credit is not None and balance is not None:
+                ref = cols[0]
+                description = " ".join(cols[1:-3])
+                if re.fullmatch(r"[A-Za-z0-9-]{4,20}", ref) and ((debit < 0 and credit == 0) or (debit == 0 and credit > 0)):
+                    signed = debit if debit < 0 else credit
+                    idx += 1
+                    movements.append(StatementMovement(idx, tx_date, ref, description[:120], abs(signed), signed, balance,
+                        any(k in description.lower() for k in ("entre cuentas", "recarga de saldo", "cuenta propia", "transferencia entre cuentas"))))
+                    prev_balance = balance
+                    continue
+
         # Check if last column is running balance
         bal = None
         last_col = cols[-1]
@@ -266,7 +282,7 @@ def parse_statement_text(owner_id: str, gmail_msg_id: str, entity: str, text: st
         discrepancy = int(closing) - expected  # type: ignore[arg-type]
         verified = discrepancy == 0
 
-    movements = _extract_movements(text, entity, default_year=year)
+    movements = _extract_movements(text, entity, default_year=year, opening_balance=opening)
     rb_verified = False
     if movements and opening is not None and all(m.running_balance_cents is not None for m in movements):
         prev = int(opening)
