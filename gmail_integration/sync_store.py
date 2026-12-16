@@ -486,14 +486,19 @@ class PersonalSyncStore:
             conn.close()
 
     def delete_all_owner_data(self, owner_id: str) -> int:
-        """Delete imported transactions for owner_id without resetting cumulative pilot_quota."""
+        """Delete all imported and documentary financial data for owner_id without resetting cumulative pilot_quota."""
         self._last_context.pop(owner_id, None)
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
             cur = conn.execute("DELETE FROM imported_transactions WHERE owner_id = ?", (owner_id,))
+            deleted = cur.rowcount
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            for tbl in ("bank_statements", "statement_movements", "reconciliation_links"):
+                if tbl in tables:
+                    deleted += conn.execute(f"DELETE FROM {tbl} WHERE owner_id = ?", (owner_id,)).rowcount
             conn.execute("COMMIT;")
-            return cur.rowcount
+            return deleted
         finally:
             conn.close()
 

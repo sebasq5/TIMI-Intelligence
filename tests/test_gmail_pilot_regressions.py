@@ -118,16 +118,16 @@ class GmailPilotRegressionTests(unittest.TestCase):
             snap_luis = engine.snapshot("luis@example.com")
             self.assertEqual(snap_luis["facts"]["total_expense_cents"], 0)
             self.assertEqual(snap_luis["facts"]["verified_statements_count"], 0)
-            # Acceptance queries return grounded replies
-            for q in (
-                "¿En qué gasto más dinero?",
-                "¿Cuál fue mi último saldo bancario verificado?",
-                "¿Tengo gastos recurrentes?",
-                "¿Qué información te falta para analizar mejor mis finanzas?",
-            ):
-                ans = engine.answer_query("ana@example.com", q)
-                self.assertEqual(ans["status"], "VERIFIED")
-                self.assertTrue(ans["natural_reply"])
+            # PersonalAgent tool execution & dynamic sources (zero hardcoded stats)
+            from agent.personal_agent import PersonalAgent
+            pa = PersonalAgent(db)
+            res_bal = pa._execute_tool("ana@example.com", "saldos_historicos_verificados", {})
+            self.assertEqual(len(res_bal["balances"]), 1)
+            self.assertEqual(res_bal["balances"][0]["closing_balance_cents"], 12000)
+            # Complete documentary deletion on delete_all_owner_data
+            deleted = store.delete_all_owner_data("ana@example.com")
+            self.assertGreaterEqual(deleted, 4)
+            self.assertEqual(engine.snapshot("ana@example.com")["facts"]["verified_statements_count"], 0)
 
     def test_statement_verifier_checks_accounting_equation(self):
         from gmail_integration.statement_verifier import normalize_bank_ref, parse_statement_text

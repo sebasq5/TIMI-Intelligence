@@ -45,6 +45,7 @@ from contracts.types import (
     validate_allowed_keys,
 )
 from finance.dataset import build_synthetic_dataset
+from agent.personal_agent import PersonalAgent
 from finance.personal_intelligence import PersonalFinancialIntelligence
 from gmail_integration.client import GoogleGmailClient
 from gmail_integration.extractor import extract_from_email
@@ -100,6 +101,7 @@ class FinexWebState:
         # Opaque personal sessions bound ONLY to Google-verified email (NEVER demo sessions!)
         self.personal_sessions: dict[str, dict[str, Any]] = {}
         self.historical_jobs: dict[str, HistoricalSyncJob] = {}
+        self.personal_agent = PersonalAgent(db_path.parent / "personal_imported.sqlite3")
 
     def issue_personal_cookie_session(self, verified_email: str, ttl_s: int = 3600) -> str:
         tok = secrets.token_urlsafe(32)
@@ -758,18 +760,18 @@ def make_handler(state: FinexWebState):
                     if email is None:
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
                         return
-                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso"}), "personal_chat")
+                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso", "use_agent"}), "personal_chat")
                     sec = inspect_untrusted_text(str(body.get("message", "")), source_kind="PERSONAL_QUERY")
                     if not sec.allowed:
                         self._send_json(HTTPStatus.OK, {"status": "DENIED", "security_code": sec.code, "natural_reply": "Solicitud bloqueada por política de seguridad."})
                         return
                     msg_txt = str(body["message"])
-                    ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
-                    if ans.get("status") == "CLARIFICATION_REQUIRED" or any(
-                        k in msg_txt.casefold()
-                        for k in ("saldo bancario", "saldo verificado", "recurrente", "habito", "hábito", "reducir", "necesitan revision", "necesitan revisión", "falta", "transfiero", "aumentando")
-                    ):
-                        ans = PersonalFinancialIntelligence(state.sync_store.db_path).answer_query(email, msg_txt)
+                    if body.get("use_agent") is True:
+                        ans = state.personal_agent.run(email, email, msg_txt)
+                    else:
+                        ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
+                        if ans.get("status") == "CLARIFICATION_REQUIRED":
+                            ans = state.personal_agent.run(email, email, msg_txt)
                     self._send_json(HTTPStatus.OK, ans)
                     return
 
@@ -1134,18 +1136,18 @@ def make_handler(state: FinexWebState):
                     if email is None:
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
                         return
-                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso"}), "personal_chat")
+                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso", "use_agent"}), "personal_chat")
                     sec = inspect_untrusted_text(str(body.get("message", "")), source_kind="PERSONAL_QUERY")
                     if not sec.allowed:
                         self._send_json(HTTPStatus.OK, {"status": "DENIED", "security_code": sec.code, "natural_reply": "Solicitud bloqueada por política de seguridad."})
                         return
                     msg_txt = str(body["message"])
-                    ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
-                    if ans.get("status") == "CLARIFICATION_REQUIRED" or any(
-                        k in msg_txt.casefold()
-                        for k in ("saldo bancario", "saldo verificado", "recurrente", "habito", "hábito", "reducir", "necesitan revision", "necesitan revisión", "falta", "transfiero", "aumentando")
-                    ):
-                        ans = PersonalFinancialIntelligence(state.sync_store.db_path).answer_query(email, msg_txt)
+                    if body.get("use_agent") is True:
+                        ans = state.personal_agent.run(email, email, msg_txt)
+                    else:
+                        ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
+                        if ans.get("status") == "CLARIFICATION_REQUIRED":
+                            ans = state.personal_agent.run(email, email, msg_txt)
                     self._send_json(HTTPStatus.OK, ans)
                     return
 

@@ -1,13 +1,13 @@
-"""FINEX Intelligence v1.0 — Unified Personal Financial Intelligence Engine.
+"""FINEX Intelligence v1.0.1 — Unified Personal Financial Intelligence Engine.
 
-Reuses validated scientific modules:
-- knowledge.horn_closure.compute_horn_closure (A0 positive Horn closure + SupportState.BOTH conflict safety)
-- contracts.types (HornRule, Polarity, SignedAtom, SupportState)
-- SQLite documentary statements + Gmail notifications + reconciliation_links (zero double counting)
+- Excludes unverified PDF statements (equation_verified != 1) from confirmed facts.
+- Never silently drops legitimate movements due to PROBABLE reconciliation links.
+- Computes all counts/sources dynamically from SQLite (zero hardcoded stats).
+- Respects requested period_start / period_end on every query.
+- Reuses knowledge.horn_closure.compute_horn_closure for symbolic inference.
 """
 from __future__ import annotations
 
-import datetime as dt
 import re
 import sqlite3
 import unicodedata
@@ -15,16 +15,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from contracts.types import HornRule, Polarity, SignedAtom, SupportState
+from contracts.types import HornRule, Polarity, SignedAtom
 from knowledge.horn_closure import compute_horn_closure
 
-AUTHORIZED_START = "2026-09-16"
-AUTHORIZED_END = "2026-12-16"
-
-
-def _norm(text: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", text.casefold())
-    return re.sub(r"\s+", " ", "".join(c for c in nfkd if not unicodedata.combining(c))).strip()
+DEFAULT_PERIOD_START = "2026-09-16"
+DEFAULT_PERIOD_END = "2026-12-16"
 
 
 def _fmt(cents: int | None) -> str:
@@ -38,9 +33,9 @@ def _atom(pred: str, arg: str = "owner", pol: Polarity = Polarity.POS) -> Signed
 
 
 class PersonalFinancialIntelligence:
-    """Unified, SQLite-backed, Horn-verified personal financial reasoning engine."""
+    """Unified, SQLite-backed, Horn-verified personal financial query engine."""
 
-    def __init__(self, db_path: str | Path, period_start: str = AUTHORIZED_START, period_end: str = AUTHORIZED_END) -> None:
+    def __init__(self, db_path: str | Path, period_start: str = DEFAULT_PERIOD_START, period_end: str = DEFAULT_PERIOD_END) -> None:
         self.db_path = Path(db_path)
         self.period_start = period_start
         self.period_end = period_end
@@ -50,7 +45,9 @@ class PersonalFinancialIntelligence:
         conn.row_factory = sqlite3.Row
         return conn
 
-    def snapshot(self, owner_id: str) -> dict[str, Any]:
+    def snapshot(self, owner_id: str, period_start: str | None = None, period_end: str | None = None) -> dict[str, Any]:
+        p_start = period_start or self.period_start
+        p_end = period_end or self.period_end
         conn = self._connect()
         try:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -58,14 +55,21 @@ class PersonalFinancialIntelligence:
                 [dict(r) for r in conn.execute("SELECT * FROM bank_statements WHERE owner_id=?", (owner_id,)).fetchall()]
                 if "bank_statements" in tables else []
             )
+            # ONLY include documentary movements belonging to mathematically VERIFIED statements!
             stmt_mvs = (
                 [
                     dict(r) for r in conn.execute(
-                        "SELECT * FROM statement_movements WHERE owner_id=? AND tx_date BETWEEN ? AND ?",
-                        (owner_id, self.period_start, self.period_end),
+                        """
+                        SELECT sm.* FROM statement_movements sm
+                        JOIN bank_statements bs
+                          ON bs.owner_id = sm.owner_id AND bs.gmail_msg_id = sm.statement_msg_id
+                        WHERE sm.owner_id = ? AND bs.equation_verified = 1
+                          AND sm.tx_date BETWEEN ? AND ?
+                        """,
+                        (owner_id, p_start, p_end),
                     ).fetchall()
                 ]
-                if "statement_movements" in tables else []
+                if {"statement_movements", "bank_statements"}.issubset(tables) else []
             )
             gmail_rows = (
                 [dict(r) for r in conn.execute("SELECT * FROM imported_transactions WHERE owner_id=?", (owner_id,)).fetchall()]
@@ -78,41 +82,47 @@ class PersonalFinancialIntelligence:
         finally:
             conn.close()
 
-        linked_gmail_ids = {int(l["gmail_tx_id"]) for l in links}
-        verified_stmts = [s for s in stmts if s.get("equation_verified") == 1]
+        verified_links = {int(l["gmail_tx_id"]) for l in links if l.get("match_level") == "VERIFIED_REF_AMOUNT"}
+        probable_links = {int(l["gmail_tx_id"]) for l in links if l.get("match_level") != "VERIFIED_REF_AMOUNT"}
 
-        # Unified documentary movements (non-internal) within authorized 3-month window
+        verified_stmts = [s for s in stmts if s.get("equation_verified") == 1]
+        unverified_stmts = [s for s in stmts if s.get("equation_verified") != 1]
+
         doc_debits = [m for m in stmt_mvs if m["signed_cents"] < 0 and not m["is_internal_transfer"]]
         doc_credits = [m for m in stmt_mvs if m["signed_cents"] > 0 and not m["is_internal_transfer"]]
         doc_internal = [m for m in stmt_mvs if m["is_internal_transfer"]]
 
-        # Confirmed Gmail movements NOT already represented in statement_movements (zero double counting)
-        gmail_confirmed_extra = [
+        # Confirmed Gmail rows in period: exclude ONLY VERIFIED_REF_AMOUNT duplicates; keep probable in interval!
+        gmail_confirmed_period = [
             g for g in gmail_rows
             if g["verification_status"] == "CONFIRMED"
-            and g["id"] not in linked_gmail_ids
             and isinstance(g["amount_cents"], int)
-            and (not g["tx_date"] or self.period_start <= g["tx_date"] <= self.period_end)
+            and (not g["tx_date"] or p_start <= g["tx_date"] <= p_end)
         ]
+        gmail_confirmed_non_dup = [g for g in gmail_confirmed_period if g["id"] not in verified_links and g["id"] not in probable_links]
+        gmail_confirmed_probable = [g for g in gmail_confirmed_period if g["id"] in probable_links]
+
         gmail_pending = [g for g in gmail_rows if g["verification_status"] == "PENDING_REVIEW"]
         gmail_incomplete = [g for g in gmail_rows if g["verification_status"] == "INCOMPLETE"]
         gmail_duplicates = [g for g in gmail_rows if g["verification_status"] == "DUPLICATE_CANDIDATE"]
 
-        # Totals (facts from verified documentary movements + non-overlapping confirmed Gmail)
         total_expense_cents = sum(abs(m["signed_cents"]) for m in doc_debits) + sum(
-            g["amount_cents"] for g in gmail_confirmed_extra if g["tx_type"] == "EXPENSE"
+            g["amount_cents"] for g in gmail_confirmed_non_dup if g["tx_type"] == "EXPENSE"
         )
         total_income_cents = sum(m["signed_cents"] for m in doc_credits) + sum(
-            g["amount_cents"] for g in gmail_confirmed_extra if g["tx_type"] == "INCOME"
+            g["amount_cents"] for g in gmail_confirmed_non_dup if g["tx_type"] == "INCOME"
         )
         internal_transfer_cents = sum(m["amount_cents"] for m in doc_internal)
 
-        # Provisional interval from unlinked PENDING_REVIEW Gmail rows
-        pending_unlinked = [g for g in gmail_pending if g["id"] not in linked_gmail_ids and isinstance(g["amount_cents"], int)]
-        pending_exp_cents = sum(g["amount_cents"] for g in pending_unlinked if g["tx_type"] == "EXPENSE")
-        pending_inc_cents = sum(g["amount_cents"] for g in pending_unlinked if g["tx_type"] == "INCOME")
+        # Provisional upper bound includes unlinked PENDING_REVIEW + probable-linked confirmed Gmail
+        pending_period = [
+            g for g in gmail_pending
+            if g["id"] not in verified_links and isinstance(g["amount_cents"], int)
+            and (not g["tx_date"] or p_start <= g["tx_date"] <= p_end)
+        ]
+        extra_exp = sum(g["amount_cents"] for g in pending_period + gmail_confirmed_probable if g["tx_type"] == "EXPENSE")
+        extra_inc = sum(g["amount_cents"] for g in pending_period + gmail_confirmed_probable if g["tx_type"] == "INCOME")
 
-        # Monthly breakdown (documentary)
         by_month: dict[str, dict[str, int]] = defaultdict(lambda: {"income_cents": 0, "expense_cents": 0, "count": 0})
         for m in doc_debits:
             ym = m["tx_date"][:7]
@@ -123,7 +133,6 @@ class PersonalFinancialIntelligence:
             by_month[ym]["income_cents"] += m["signed_cents"]
             by_month[ym]["count"] += 1
 
-        # Top expense descriptions / categories
         exp_by_desc: Counter[str] = Counter()
         desc_occurrences: Counter[str] = Counter()
         for m in doc_debits:
@@ -137,7 +146,6 @@ class PersonalFinancialIntelligence:
             if c >= 2
         ]
 
-        # Unusual expenses (> 2x mean debit)
         debit_vals = [abs(m["signed_cents"]) for m in doc_debits]
         mean_debit = (sum(debit_vals) / len(debit_vals)) if debit_vals else 0
         unusual = [
@@ -146,14 +154,12 @@ class PersonalFinancialIntelligence:
             if mean_debit > 0 and abs(m["signed_cents"]) >= 2.5 * mean_debit
         ][:10]
 
-        # Trend check across sorted months
         sorted_months = sorted(by_month.items())
         expenses_increasing = (
             len(sorted_months) >= 2
             and sorted_months[-1][1]["expense_cents"] > sorted_months[0][1]["expense_cents"]
         )
 
-        # Latest verified historical balances per masked account (NEVER presented as live current balance)
         def _pdate(lbl: str | None) -> str:
             if not lbl:
                 return ""
@@ -170,7 +176,7 @@ class PersonalFinancialIntelligence:
                 "equation_verified": True,
             }
 
-        # Symbolic Horn closure inference (reusing knowledge.horn_closure.compute_horn_closure)
+        # Symbolic Horn closure inference (knowledge.horn_closure.compute_horn_closure)
         base_atoms = []
         if verified_stmts:
             base_atoms.append(_atom("has_verified_statements"))
@@ -198,9 +204,16 @@ class PersonalFinancialIntelligence:
         inferred_flags = sorted(a.predicate for a in closure.derived if a.polarity == Polarity.POS)
 
         return {
-            "period": {"start": self.period_start, "end": self.period_end},
+            "period": {"start": p_start, "end": p_end},
+            "sources": [
+                f"bank_statements ({len(verified_stmts)} verificados, {len(unverified_stmts)} excluidos por no verificados)",
+                f"statement_movements ({len(stmt_mvs)} filas verificadas en período)",
+                f"imported_transactions ({len(gmail_rows)} registros Gmail)",
+                f"reconciliation_links ({len(verified_links)} verificados, {len(probable_links)} probables)",
+            ],
             "facts": {
                 "verified_statements_count": len(verified_stmts),
+                "unverified_statements_excluded": len(unverified_stmts),
                 "documentary_movements_in_period": len(stmt_mvs),
                 "total_income_cents": total_income_cents,
                 "total_expense_cents": total_expense_cents,
@@ -216,68 +229,14 @@ class PersonalFinancialIntelligence:
                 "pending_review_count": len(gmail_pending),
                 "incomplete_count": len(gmail_incomplete),
                 "duplicate_candidates_count": len(gmail_duplicates),
-                "probable_reconciliation_links": len(links),
-                "expense_interval_cents": [total_expense_cents, total_expense_cents + pending_exp_cents],
-                "income_interval_cents": [total_income_cents, total_income_cents + pending_inc_cents],
+                "verified_reconciliation_links": len(verified_links),
+                "probable_reconciliation_links": len(probable_links),
+                "expense_interval_cents": [total_expense_cents, total_expense_cents + extra_exp],
+                "income_interval_cents": [total_income_cents, total_income_cents + extra_inc],
             },
             "symbolic_inference": {
                 "engine": "knowledge.horn_closure.compute_horn_closure",
                 "rounds": closure.rounds,
                 "derived_flags": inferred_flags,
             },
-        }
-
-    def answer_query(self, owner_id: str, question: str) -> dict[str, Any]:
-        snap = self.snapshot(owner_id)
-        f = snap["facts"]
-        u = snap["provisional_and_uncertainty"]
-        inf = snap["symbolic_inference"]["derived_flags"]
-        q = _norm(question)
-
-        limitations = [
-            f"Período analizado: {self.period_start} a {self.period_end}.",
-            f"Datos provisionales pendientes de revisión humana: {u['pending_review_count']} movimientos Gmail PENDING_REVIEW y {u['incomplete_count']} INCOMPLETE.",
-            "Los saldos verificados corresponden al último corte de estado de cuenta PDF, no al saldo bancario en tiempo real.",
-        ]
-
-        if any(k in q for k in ("en que gasto mas", "gasto mas", "categorias")):
-            top = f["top_expense_categories"]
-            fact_txt = ", ".join(f"{t['description']}: {_fmt(t['amount_cents'])}" for t in top[:3]) or "Sin egresos documentales registrados."
-            reply = f"[Hecho] Principales rubros de egreso documental ({self.period_start} a {self.period_end}): {fact_txt}. [Inferencia] Concentración basada en {f['documentary_movements_in_period']} movimientos documentales."
-        elif any(k in q for k in ("cuanto dinero recibi", "ingresos", "recibi")):
-            lo, hi = u["income_interval_cents"]
-            reply = f"[Hecho] Ingresos documentales en el período: {_fmt(f['total_income_cents'])} (excluyendo transferencias internas). [Incertidumbre] Intervalo considerando pendientes Gmail no enlazados: [{_fmt(lo)}, {_fmt(hi)}]."
-        elif any(k in q for k in ("aumentando", "cambiado", "evolucion", "compar")):
-            months_txt = "; ".join(f"{m}: egresos {_fmt(v['expense_cents'])}, ingresos {_fmt(v['income_cents'])}" for m, v in f["by_month"].items()) or "Sin meses suficientes."
-            trend = "tendencia al alza en egresos" if "expenses_increasing" in inf else "sin tendencia alcista sostenida en egresos"
-            reply = f"[Hecho] Evolución mensual: {months_txt}. [Inferencia] Se observa {trend}."
-        elif any(k in q for k in ("reducir", "ahorrar", "recomend")):
-            top = f["top_expense_categories"][:2]
-            recs = ", ".join(f"{t['description']} ({_fmt(t['amount_cents'])})" for t in top) or "sin rubros dominantes"
-            reply = f"[Recomendación justificada] Prioriza revisar los rubros de mayor egreso ({recs}) y los {len(f['recurring_expenses'])} patrones recurrentes detectados antes de asumir nuevos gastos fijos."
-        elif any(k in q for k in ("recurrente", "suscrip")):
-            rec_txt = ", ".join(f"{r['description']} ({r['count']} veces, {_fmt(r['total_cents'])})" for r in f["recurring_expenses"][:3]) or "No se detectaron gastos recurrentes."
-            reply = f"[Hecho] Patrones recurrentes (≥2 apariciones en estados de cuenta): {rec_txt}."
-        elif any(k in q for k in ("transfiero", "entre mis cuentas", "transferencias internas")):
-            reply = f"[Hecho] Transferencias internas / recargas detectadas en documentos: {_fmt(f['internal_transfer_cents'])} (excluidas de ingresos/egresos económicos reales para evitar doble conteo)."
-        elif any(k in q for k in ("ultimo saldo", "saldo bancario", "saldo verificado")):
-            bals = f["latest_verified_historical_balances"]
-            bal_txt = "; ".join(f"{b['entity']} {b['account']} (corte {b['cutoff_date']}): {_fmt(b['closing_balance_cents'])}" for b in bals) or "Sin estados de cuenta verificados."
-            reply = f"[Hecho] Últimos saldos históricos verificados matemáticamente: {bal_txt}. [Limitación] No equivale al saldo actual en tiempo real."
-        elif any(k in q for k in ("necesitan revision", "pendientes", "revisar")):
-            reply = f"[Hecho] Requieren revisión humana: {u['pending_review_count']} movimientos Gmail PENDING_REVIEW, {u['incomplete_count']} INCOMPLETE y {u['duplicate_candidates_count']} DUPLICATE_CANDIDATE (además de {u['probable_reconciliation_links']} enlaces probables PDF↔Gmail)."
-        elif any(k in q for k in ("habito", "habitos")):
-            reply = f"[Inferencia] Hábitos identificados vía cierre simbólico Horn ({snap['symbolic_inference']['rounds']} rondas): {', '.join(inf) or 'evidencia limitada'}. Patrones recurrentes: {len(f['recurring_expenses'])}; egresos inusuales: {f['unusual_expenses_count']}."
-        elif any(k in q for k in ("falta", "informacion te falta", "mejorar")):
-            reply = f"[Limitaciones] Para mejorar el análisis falta: (1) confirmar o rechazar los {u['pending_review_count']} movimientos PENDING_REVIEW, (2) completar o descartar {u['incomplete_count']} registros INCOMPLETE, y (3) disponer del corte de diciembre de Deuna para cubrir el mes completo."
-        else:
-            reply = f"[Hecho] Resumen ({self.period_start} a {self.period_end}): ingresos documentales {_fmt(f['total_income_cents'])}, egresos {_fmt(f['total_expense_cents'])}, flujo neto {_fmt(f['net_flow_cents'])} (no es saldo bancario). Pendientes de revisión: {u['pending_review_count']}."
-
-        return {
-            "status": "VERIFIED",
-            "natural_reply": reply,
-            "period": snap["period"],
-            "sources": ["bank_statements (8 PDF verificados)", "statement_movements (520 filas)", "imported_transactions (Gmail)", "reconciliation_links"],
-            "symbolic_inference": snap["symbolic_inference"],
-            "limitations": limitations,
         }

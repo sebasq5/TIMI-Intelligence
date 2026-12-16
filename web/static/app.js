@@ -323,13 +323,59 @@
           listBox.textContent = "No hay movimientos importados todavía.";
           return;
         }
+        const pendingEligible = txs.filter(
+          (tx) => tx.verification_status === "PENDING_REVIEW" && typeof tx.amount_cents === "number"
+        );
+        if (pendingEligible.length > 1) {
+          const bulkBar = document.createElement("div");
+          bulkBar.className = "quick-actions";
+          bulkBar.style.marginBottom = "12px";
+          const bSelAll = document.createElement("button");
+          bSelAll.type = "button";
+          bSelAll.className = "btn";
+          bSelAll.textContent = `Seleccionar pendientes (${pendingEligible.length})`;
+          const bBulkOk = document.createElement("button");
+          bBulkOk.type = "button";
+          bBulkOk.className = "btn btn-primary";
+          bBulkOk.textContent = "Confirmar seleccionados";
+          bSelAll.addEventListener("click", () => {
+            listBox.querySelectorAll(".bulk-review-cb").forEach((el) => { el.checked = true; });
+          });
+          bBulkOk.addEventListener("click", async () => {
+            const checked = Array.from(listBox.querySelectorAll(".bulk-review-cb:checked"));
+            if (!checked.length) { showToast("Selecciona al menos un movimiento pendiente."); return; }
+            const ids = checked.map((el) => Number(el.dataset.txId));
+            const totalCents = checked.reduce((acc, el) => acc + Number(el.dataset.cents || 0), 0);
+            if (!window.confirm(`¿Confirmar ${ids.length} movimientos por un total de ${fmtUsd(totalCents)}?`)) return;
+            const rr = await fetch("/api/personal/review/bulk", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ tx_ids: ids, decision: "CONFIRMED" }),
+            });
+            showToast(rr.ok ? `Confirmados ${ids.length} movimientos.` : "No se pudo confirmar la selección.");
+            await loadPersonalState();
+          });
+          bulkBar.appendChild(bSelAll);
+          bulkBar.appendChild(bBulkOk);
+          listBox.appendChild(bulkBar);
+        }
         for (const tx of txs) {
+          if (tx.tx_type === "NON_FINANCIAL_NOTICE" || tx.tx_type === "BANK_STATEMENT") continue;
           const row = document.createElement("div");
           row.className = "card";
           row.style.marginBottom = "10px";
           const title = document.createElement("div");
           title.className = "card-title";
           title.textContent = `${tx.tx_date || "Sin fecha"} · ${tx.merchant} · ${tx.entity} · [${tx.verification_status}]`;
+          if (tx.verification_status === "PENDING_REVIEW" && typeof tx.amount_cents === "number") {
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.className = "bulk-review-cb";
+            cb.dataset.txId = String(tx.id);
+            cb.dataset.cents = String(tx.amount_cents);
+            cb.style.marginRight = "8px";
+            title.prepend(cb);
+          }
           const val = document.createElement("div");
           val.className = "kpi-value";
           val.textContent = typeof tx.amount_cents === "number" ? fmtUsd(tx.amount_cents) : "Importe incompleto";
