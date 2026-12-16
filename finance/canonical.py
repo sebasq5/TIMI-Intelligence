@@ -49,12 +49,14 @@ def read_ledger(path, owner, start, end):
         movements = rows("statement_movements")
         mail = rows("imported_transactions")
         links = rows("reconciliation_links")
+        transfer_review = rows("statement_transfer_review")
     finally:
         con.close()
 
     verified = {s["gmail_msg_id"]: s for s in statements if s["equation_verified"] == 1}
     docs = [m for m in movements if m["statement_msg_id"] in verified]
     doc_by_id = {m["id"]: m for m in docs}
+    transfer_decisions = {r["statement_movement_id"]: r["status"] for r in transfer_review}
     linked = defaultdict(list)
     for link in links:
         if link["statement_movement_id"] in doc_by_id:
@@ -104,20 +106,22 @@ def read_ledger(path, owner, start, end):
         if signed == 0:
             excluded.append(key)
             continue
-        if m["is_internal_transfer"]:
-            internal.append(m)
-            continue
-        records.append(
-            dict(
-                id=key,
-                tx_date=m["tx_date"],
-                amount_cents=abs(signed),
-                tx_type=kind,
-                entity=m["entity"],
-                merchant=m["description"],
-                category="Sin clasificar",
-            )
+        row = dict(
+            id=key,
+            tx_date=m["tx_date"],
+            amount_cents=abs(signed),
+            tx_type=kind,
+            entity=m["entity"],
+            merchant=m["description"],
+            category="Sin clasificar",
         )
+        decision = transfer_decisions.get(m["id"])
+        if decision == "PENDING":
+            provisional.append(dict(row, candidates=[], status="TRANSFER_REVIEW"))
+        elif decision == "OWN" or (decision is None and m["is_internal_transfer"]):
+            internal.append(m)
+        else:
+            records.append(row)
     for source in in_scope:
         s = verified[source]
         for kind, field in (

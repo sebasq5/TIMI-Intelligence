@@ -179,6 +179,7 @@ class PersonalFinancialIntelligence:
                 derived_flags=inferred_flags,
             ),
             records=rows,
+            provisional_records=view["provisional"],
             provenance={
                 source: {
                     kind: amount(
