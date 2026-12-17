@@ -2,9 +2,9 @@
 
 **Asistente financiero personal con ejecución local, cálculo determinista en centavos, verificación contable independiente y evaluación académica reproducible.**
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/sebasq5/TIMI-Intelligence/blob/master/TIMI_Intelligence_Explicacion_Tecnica.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/sebasq5/TIMI-Intelligence/blob/master/TIMI_Intelligence_FINAL.ipynb)
 
-> **Nota de acceso:** el repositorio es privado actualmente. El botón **Open in Colab** y la clonación automática del notebook requieren acceso al repositorio, un `GITHUB_TOKEN` configurado en Colab Secrets o que el propietario haga público el repositorio manualmente. El notebook está preparado para Colab y también puede abrirse desde un clon local autorizado.
+> **Acceso al notebook:** el repositorio es público. El botón **Open in Colab** abre el notebook directamente y la primera celda descarga el repositorio e instala las dependencias. La API Key de DeepSeek se solicita con `getpass` o se toma de `DEEPSEEK_API_KEY` sin mostrarse.
 
 Timi es el asistente financiero de Aivra Digital. Combina una aplicación web local para finanzas personales con un laboratorio académico aislado sobre libros sintéticos. El proyecto prioriza la privacidad: los cálculos financieros se realizan localmente, la integración con Gmail es de solo lectura y el proveedor de inferencia recibe únicamente la información mínima permitida por la barrera de salida.
 
@@ -12,7 +12,7 @@ Timi es el asistente financiero de Aivra Digital. Combina una aplicación web lo
 
 ### Notebook de explicación técnica
 
-`TIMI_Intelligence_Explicacion_Tecnica.ipynb` explica la arquitectura, prompts, herramientas, Function Calling, OAuth, extracción, memoria, seguridad, demo sintética y benchmarks reales. La primera celda clona el repositorio, instala `requirements-academico.txt` y configura las rutas para Google Colab o un entorno limpio. Las demostraciones base no requieren credenciales; la demo opcional con DeepSeek lee `DEEPSEEK_API_KEY` desde **Colab Secrets**. Su ejecución completa fue validada en un entorno Python limpio sin datos personales (35 celdas, 0 errores); no se ejecutó dentro de la interfaz de Google Colab.
+`TIMI_Intelligence_FINAL.ipynb` es el notebook académico definitivo para la rúbrica RDA 3 (también actualizado en `TIMI_Intelligence_Explicacion_Tecnica.ipynb`). Incluye conexión real con DeepSeek mediante `getpass`, comportamiento del agente con Function Calling, herramientas financieras, persistencia SQLite, memoria, manejo de errores, ingeniería de prompts P00/P01/P02, evaluación de eficiencia con métricas recalculadas, gráficas Matplotlib y chat interactivo con confirmación de escrituras. La primera celda descarga el repositorio e instala las dependencias; la clave se solicita con `getpass` o se toma de `DEEPSEEK_API_KEY` sin mostrarse. Su ejecución completa fue validada con DeepSeek real en un entorno local limpio y en el proyecto; no se probó dentro de la interfaz web de Google Colab.
 
 ---
 

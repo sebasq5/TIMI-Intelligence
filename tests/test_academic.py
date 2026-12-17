@@ -92,6 +92,7 @@ class AcademicTest(unittest.TestCase):
         self.assertFalse(affirmative_write("Simula un gasto de USD 10 en transporte el 2026-12-02."))
         self.assertTrue(affirmative_write("Registra un gasto de USD 12,34 en transporte el 2026-12-13."))
         self.assertTrue(affirmative_write("Define presupuesto de transporte en 70 USD para 2026-12."))
+        self.assertTrue(affirmative_write("Registra ambos gastos y dime si voy bien con mi presupuesto del mes."))
 
     def test_memory_scope_and_structured_results(self):
         self.ledger.remember(

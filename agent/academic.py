@@ -244,7 +244,9 @@ def fold(text):
 
 def affirmative_write(text):
     normalized = fold(text)
-    if re.search(r"\b(?:no|nunca|sin|evita|simula|hipotetic[oa]|si)\b",normalized):
+    # "dime si..." / "revisa si..." es una pregunta de seguimiento, no una condición hipotética.
+    check = re.sub(r"\b(?:dime|decir|ver|saber|revisar|consultar|indicar|comprobar)\s+si\b", "", normalized)
+    if re.search(r"\b(?:no|nunca|sin|evita|simula|hipotetic[oa]|si)\b",check):
         return False
     return bool(re.search(r"\b(?:registra|anota|guarda|define|fija|establece)\b",normalized))
 
