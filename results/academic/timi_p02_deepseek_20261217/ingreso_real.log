@@ -1,0 +1,2 @@
+PASS P02 ingreso sintético único y saldo SQL: 1 127500 iteraciones 2
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000218', 'daily_budget_usd': '0.01', 'monthly_spent_usd': '0.000218', 'monthly_budget_usd': '0.01', 'daily_calls': 2, 'monthly_calls': 2, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

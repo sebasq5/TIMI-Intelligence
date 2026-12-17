@@ -343,6 +343,7 @@ def save_statement_summary(db_path: Path, s: StatementSummary) -> None:
             )
             """
         )
+        is_new = conn.execute("SELECT 1 FROM bank_statements WHERE owner_id=? AND gmail_msg_id=?", (s.owner_id,s.gmail_msg_id)).fetchone() is None
         conn.execute(
             "INSERT OR REPLACE INTO bank_statements VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -353,8 +354,9 @@ def save_statement_summary(db_path: Path, s: StatementSummary) -> None:
             ),
         )
         conn.execute("DELETE FROM statement_movements WHERE owner_id=? AND statement_msg_id=?", (s.owner_id, s.gmail_msg_id))
+        new_annotations = []
         for mv in s.movements:
-            conn.execute(
+            cursor = conn.execute(
                 """
                 INSERT INTO statement_movements(
                     owner_id, statement_msg_id, row_index, entity, masked_account, tx_date, doc_ref,
@@ -367,6 +369,13 @@ def save_statement_summary(db_path: Path, s: StatementSummary) -> None:
                     1 if mv.is_internal_transfer else 0,
                 ),
             )
+            if is_new and s.equation_verified and not mv.is_internal_transfer and mv.signed_cents:
+                new_annotations.append({'id':'pdf:'+str(cursor.lastrowid), 'tx_type':'INCOME' if mv.signed_cents>0 else 'EXPENSE',
+                                        'amount_cents':mv.amount_cents, 'merchant':mv.description, 'category':'Sin clasificar'})
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if is_new and {'timi_classification_preferences','timi_classifications'} <= tables and conn.execute("SELECT 1 FROM timi_classification_preferences WHERE owner_id=? AND personal_rules_enabled=1", (s.owner_id,)).fetchone():
+            from finance.classifications import apply_rows
+            apply_rows(conn,s.owner_id,new_annotations)
         conn.commit()
     finally:
         conn.close()

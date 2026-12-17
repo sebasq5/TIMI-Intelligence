@@ -2,8 +2,6 @@
 
 (function () {
   let currentView = "home";
-  let currentSpace = "demo"; // "demo" | "personal"
-  let personalHistory = [];
   let currentSessionId = "web_sess_ana";
   let currentMode = "deterministic";
   let agentAbort = null;
@@ -70,13 +68,10 @@
   }
 
   function setView(viewName) {
-    const review = currentSpace === "personal" && viewName === "review";
-    if (review) viewName = "sources";
     currentView = viewName;
     document.querySelectorAll(".view").forEach((el) => {
       el.classList.toggle("active", el.id === `view-${viewName}`);
     });
-    if (review) $("txSummary").scrollIntoView();
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       if (btn.dataset.view === viewName) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
@@ -281,235 +276,33 @@
     if (wasNearBottom) box.scrollTop = box.scrollHeight;
   }
 
+  fetch("/api/academic/research").then(r=>r.json()).then(({metrics,deepseek_metrics,config,documents})=>{
+    const panel=$("research");
+    if(deepseek_metrics){
+      const heading=document.createElement("h2");heading.textContent="DeepSeek · evaluación sintética aislada";panel.append(heading);
+      for(const name of ["P00","P01","P02"]){
+        const value=deepseek_metrics[name];if(!value)continue;
+        const line=document.createElement("p");line.textContent=`${name} · ${value.successes}/${value.cases} éxitos · Mediana ${value.median_seconds} s`;
+        panel.append(line);
+      }
+    }
+    const historical=document.createElement("h2");historical.textContent="Evidencias históricas";panel.append(historical);
+    for(const [title,value] of Object.entries(metrics)){
+      const line=document.createElement("p");
+      line.textContent=title+" · "+value.successes+"/"+value.runs+" éxitos · Mediana "+value.median_ms+" ms";
+      panel.append(line);
+    }
+    for(const [title,content] of Object.entries({"Configuración del modelo":config,"Métricas históricas":metrics,"Métricas DeepSeek":deepseek_metrics,...documents})){
+      const section=document.createElement("details"), label=document.createElement("summary"), pre=document.createElement("pre");
+      label.textContent=title;
+      pre.textContent=typeof content==="string"?content:JSON.stringify(content,null,2);
+      section.append(label,pre);panel.append(section);
+    }
+  }).catch(()=>{$("research").textContent="Evidencias no disponibles."});
   fetch("/api/runtime").then(r => r.json()).then(d => {
     $("providerConfig").textContent = `FINEX v${d.version} · Proveedor personal: ${d.provider === "deepseek" ? "DeepSeek" : d.provider} · ${d.model} · Envío de resultados financieros: ${d.financial_egress ? "permitido" : "bloqueado"}`;
   });
-  let jobTimer;
-  function renderJob(job, connected) {
-    $("neuralChoice").hidden = !connected || currentSpace !== "personal";
-    clearTimeout(jobTimer);
-    const active = job && ["idle","running","paused"].includes(job.status);
-    $("jobState").textContent = !connected ? "Conecta Google para empezar." : !job ? "Lista para iniciar." :
-      `${job.status} · Encontrados: ${job.found} · Procesados: ${job.processed} · Existentes: ${job.skipped_existing} · Errores: ${job.errors}`;
-    for (const b of $("historyControls").querySelectorAll("button")) {
-      const action = b.dataset.job;
-      b.disabled = !connected || !(action === "start" ? !active : action === "cancel" ? active :
-        job?.status === (action === "pause" ? "running" : "paused"));
-    }
-    if (active) jobTimer = setTimeout(async () => {
-      try {
-        const r = await fetch("/api/personal/historical/status");
-        const {state} = await r.json();
-        if (currentSpace !== "personal") return;
-        if (["idle","running","paused"].includes(state?.status)) renderJob(state, true);
-        else await loadPersonalState();
-      } catch (_) { $("jobState").textContent = "No se pudo actualizar el progreso. Recarga la página."; }
-    }, 2000);
-  }
-  renderJob(null, false);
-  $("historyControls").addEventListener("click", async e => {
-    const action = e.target.dataset.job;
-    if (!action) return;
-    const start = action === "start";
-    if (start && !confirm("¿Autorizar la lectura de los últimos 90 días de Banco Pichincha y Deuna e importar para revisión manual?")) return;
-    e.target.disabled = true;
-    try {
-      const r = await fetch("/api/personal/historical/" + (start ? "start" : "control"), {
-        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(start ? {} : {action})
-      });
-      const d = await r.json();
-      if (!r.ok) showToast(d.error);
-      else renderJob(d.state, true);
-    } finally { await loadPersonalState(); }
-  });
-
-  async function loadPersonalState() {
-    const listBox = $("personalTxList");
-    try {
-      const r = await fetch("/api/personal/status");
-      if (currentSpace !== "personal") return;
-      if (!r.ok) {
-        renderJob(null, false);
-        personalHistory = [];
-        $("txSummary").textContent = $("personalQuotaText").textContent = "";
-        $("sessionNotice").textContent = "Conecta Google en Cuentas y Gmail para acceder a tus datos personales.";
-        $("gmailStatusText").textContent = "Estado: Desconectado (conecta tu cuenta de Google).";
-        if (currentSpace === "personal") {
-          $("homeHeading").textContent = "Modo Personal (Sin conectar)";
-          $("clockPill").textContent = "Modo Personal · Sin datos sintéticos";
-          $("kpiIncome").textContent = "Sin conectar";
-          $("kpiExpenses").textContent = "Sin conectar";
-          $("kpiFlow").textContent = "Sin conectar";
-          renderBudget(null);
-          $("categoryChart").textContent = "Conecta tu cuenta para consultar información personal.";
-          $("categoryAltText").textContent = "";
-          renderHistory(personalHistory);
-        }
-        if (listBox) listBox.textContent = "Conecta tu cuenta de Google para importar y revisar movimientos.";
-        return;
-      }
-      const d = await r.json();
-      if (currentSpace !== "personal") return;
-      renderJob(d.historical, d.oauth.connected);
-      $("sessionNotice").textContent = "Sesión personal activa";
-      $("gmailStatusText").textContent = `Conectado como ${d.email} (gmail.readonly)`;
-      const qc = d.quota_and_consent || {};
-      $("personalQuotaText").textContent = `Piloto: ${qc.used_messages >= qc.max_messages ? "agotado" : "disponible"} · La sincronización histórica tiene alcance independiente · Consentimiento: ${qc.consent_active ? "ACTIVO" : "Pendiente"}`;
-
-      if (currentSpace === "personal") {
-        $("homeHeading").textContent = `Hola (${d.email})`;
-        const summary = d.summary;
-        $("clockPill").textContent = summary ? `${summary.start} a ${summary.end}${summary.partial ? " · Datos parciales" : ""}` : "Sin datos conciliados";
-        if (summary?.partial) $("kpiExpensesNote").textContent = "Datos parciales. Faltan filas de extractos por conciliar.";
-        $("kpiIncome").textContent = summary ? fmtUsd(summary.income) : "Sin datos";
-        $("kpiExpenses").textContent = summary ? fmtUsd(summary.expense) : "Sin datos";
-        $("kpiFlow").textContent = summary ? fmtUsd(summary.income-summary.expense) : "Sin datos";
-        renderBudget(null);
-        $("categoryChart").textContent = summary?.categories.map(c => c.description + " " + fmtUsd(c.amount_cents)).join(" · ") || "Sin gastos cuantificables.";
-        $("categoryAltText").textContent = "";
-        renderHistory(personalHistory);
-      }
-
-      if (listBox) {
-        listBox.textContent = "";
-        const txs = d.transactions || [];
-        $("txSummary").textContent = "";
-        if (!txs.length) {
-          listBox.textContent = "No hay movimientos importados todavía.";
-          return;
-        }
-        const pendingEligible = txs.filter(
-          (tx) => tx.verification_status === "PENDING_REVIEW" && typeof tx.amount_cents === "number"
-        );
-        $("txSummary").textContent = `${txs.length} registros · ${txs.filter(t => t.verification_status === "PENDING_REVIEW").length} pendientes · Posibles duplicados: ${txs.filter(t => t.verification_status === "DUPLICATE_CANDIDATE").length}`;
-        if (pendingEligible.length > 1) {
-          const bulkBar = document.createElement("div");
-          bulkBar.className = "quick-actions";
-          bulkBar.style.marginBottom = "12px";
-          const bSelAll = document.createElement("button");
-          bSelAll.type = "button";
-          bSelAll.className = "btn";
-          bSelAll.textContent = `Seleccionar pendientes (${pendingEligible.length})`;
-          const bBulkOk = document.createElement("button");
-          bBulkOk.type = "button";
-          bBulkOk.className = "btn btn-primary";
-          bBulkOk.textContent = "Confirmar seleccionados";
-          bSelAll.addEventListener("click", () => {
-            listBox.querySelectorAll(".bulk-review-cb").forEach((el) => { el.checked = true; });
-          });
-          bBulkOk.addEventListener("click", async () => {
-            const checked = Array.from(listBox.querySelectorAll(".bulk-review-cb:checked"));
-            if (!checked.length) { showToast("Selecciona al menos un movimiento pendiente."); return; }
-            const ids = checked.map((el) => Number(el.dataset.txId));
-            const totalCents = checked.reduce((acc, el) => acc + Number(el.dataset.cents || 0), 0);
-            if (!window.confirm(`¿Confirmar ${ids.length} movimientos por un total de ${fmtUsd(totalCents)}?`)) return;
-            const rr = await fetch("/api/personal/review/bulk", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ tx_ids: ids, decision: "CONFIRMED" }),
-            });
-            showToast(rr.ok ? `Confirmados ${ids.length} movimientos.` : "No se pudo confirmar la selección.");
-            await loadPersonalState();
-          });
-          bulkBar.appendChild(bSelAll);
-          bulkBar.appendChild(bBulkOk);
-          listBox.appendChild(bulkBar);
-        }
-        for (const tx of txs) {
-          if (tx.tx_type === "NON_FINANCIAL_NOTICE" || tx.tx_type === "BANK_STATEMENT") continue;
-          const row = document.createElement("div");
-          row.className = "card";
-          row.style.marginBottom = "10px";
-          const title = document.createElement("div");
-          title.className = "card-title";
-          title.textContent = `${tx.tx_date || "Sin fecha"} · ${tx.merchant} · ${tx.entity} · [${tx.verification_status}]`;
-          if (tx.verification_status === "PENDING_REVIEW" && typeof tx.amount_cents === "number") {
-            const cb = document.createElement("input");
-            cb.type = "checkbox";
-            cb.className = "bulk-review-cb";
-            cb.dataset.txId = String(tx.id);
-            cb.dataset.cents = String(tx.amount_cents);
-            cb.style.marginRight = "8px";
-            title.prepend(cb);
-          }
-          const val = document.createElement("div");
-          val.className = "kpi-value";
-          val.textContent = typeof tx.amount_cents === "number" ? fmtUsd(tx.amount_cents) : "Importe incompleto";
-          row.appendChild(title);
-          row.appendChild(val);
-
-          if (tx.verification_status === "PENDING_REVIEW") {
-            const acts = document.createElement("div");
-            acts.className = "quick-actions";
-            const bOk = document.createElement("button");
-            bOk.type = "button";
-            bOk.className = "btn btn-primary";
-            bOk.textContent = "Confirmar";
-            bOk.addEventListener("click", async () => {
-              const rr = await fetch("/api/personal/review", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tx_id: tx.id, decision: "CONFIRMED" }),
-              });
-              showToast(rr.ok ? "Movimiento confirmado." : "No se pudo confirmar.");
-              await loadPersonalState();
-            });
-            const bRej = document.createElement("button");
-            bRej.type = "button";
-            bRej.className = "btn";
-            bRej.textContent = "Rechazar";
-            bRej.addEventListener("click", async () => {
-              await fetch("/api/personal/review", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tx_id: tx.id, decision: "REJECTED" }),
-              });
-              showToast("Movimiento rechazado.");
-              await loadPersonalState();
-            });
-            acts.appendChild(bOk);
-            acts.appendChild(bRej);
-            row.appendChild(acts);
-          }
-          if (tx.verification_status === "INCOMPLETE" && tx.gmail_msg_id) {
-            const acts = document.createElement("div");
-            acts.className = "quick-actions";
-            const bRep = document.createElement("button");
-            bRep.type = "button";
-            bRep.className = "btn";
-            bRep.textContent = "Reprocesar movimiento";
-            bRep.addEventListener("click", async () => {
-              if (!window.confirm("¿Autorizas recuperar nuevamente este correo específico de Gmail para reprocesar su importe?")) return;
-              bRep.disabled = true;
-              const rr = await fetch("/api/personal/reprocess", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ gmail_msg_id: tx.gmail_msg_id, authorized: true }),
-              });
-              showToast(rr.ok ? "Movimiento reprocesado (requiere revisión humana)." : "No se pudo reprocesar.");
-              await loadPersonalState();
-            });
-            acts.appendChild(bRep);
-            row.appendChild(acts);
-          }
-          listBox.appendChild(row);
-        }
-      }
-    } catch (_) { showToast("No se pudo cargar la información personal."); }
-  }
-
   async function loadDashboard() {
-    const personal = currentSpace === "personal";
-    $("budgetCard").hidden = personal;
-    $("homePeriod").textContent = personal ? "Últimos tres meses · Solo movimientos con fecha fiable." : "Datos de demostración · diciembre de 2026.";
-    $("kpiExpensesNote").textContent = personal ? "Se excluyen las posibles coincidencias." : "Calculado sobre registros verificados.";
-    if (currentSpace === "personal") {
-      ++dashboardSeq;
-      activeFetchController?.abort();
-      if (currentView === "review") setView("review");
-      await loadPersonalState();
-      return;
-    }
     const seq = ++dashboardSeq;
     const reqSession = currentSessionId;
     if (activeFetchController) activeFetchController.abort();
@@ -546,7 +339,7 @@
     $("agentActivity").hidden = false;
     $("agentTrace").replaceChildren();
     $("agentProposals").replaceChildren();
-    $("agentState").textContent = "Consultando Ollama…";
+    $("agentState").textContent = "Consultando DeepSeek…";
     agentAbort = new AbortController();
     const runId = crypto.randomUUID();
     cancelAgentRun = () => fetch("/api/academic/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -567,7 +360,7 @@
     try {
       const response = await fetch("/api/academic/run", {
         method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({session_id:session,message:text,run_id:runId}), signal:agentAbort.signal
+        body: JSON.stringify({session_id:session,message:text,run_id:runId,prompt:$("promptChoice").value}), signal:agentAbort.signal
       });
       if (!response.ok) throw new Error("Consulta no disponible");
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -656,35 +449,6 @@
     const reqSession = currentSessionId;
 
     try {
-      if (currentSpace === "personal") {
-        const greeting = /^(hola|buenos días|buenas tardes|buenas noches)[!.¿?¡ ]*$/iu.test(trimmed);
-        const r = await fetch(greeting ? "/api/greeting" : "/api/personal/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(greeting ? {} : { message: trimmed, use_agent: $("useNeural").checked }),
-        });
-        const d = await r.json();
-        if (currentSpace !== "personal") return;
-        if (r.status === 403) {
-          await loadPersonalState();
-          showToast("Vuelve a conectar Google en Cuentas y Gmail.");
-          return;
-        }
-        if (greeting && d.provider === "local" && !$("neuralChoice").hidden) await loadPersonalState();
-        inp.value = "";
-        $("useNeural").checked = false;
-        personalHistory.push({
-          user: trimmed,
-          mode: "personal",
-          natural_reply: d.natural_reply || d.error || "Sin respuesta",
-          status: d.status || "INFO",
-          status_label: d.provider ? [d.provider, d.model, d.status].filter(Boolean).join(" · ") : d.status || "Personal",
-          wall_ms: 0,
-          technical_details: d,
-        });
-        renderHistory(personalHistory);
-        return;
-      }
       if (currentMode === "academic") {
         await academicChat(trimmed, reqSession);
         return;
@@ -816,64 +580,12 @@
   });
   $("modeSelect").addEventListener("change", (e) => {
     currentMode = e.target.value;
-    showToast(`Modo cambiado a: ${currentMode === "academic" ? "FINEX Intelligence" : currentMode === "llm" ? "IA local (Ollama)" : "Rápido (Determinista)"}`);
+    showToast(`Modo cambiado a: ${currentMode === "academic" ? "Agente académico · DeepSeek" : currentMode === "llm" ? "Interpretación con DeepSeek" : "Rápido (Determinista)"}`);
   });
 
   $("welcomeStartBtn").addEventListener("click", () => closeWelcome(true));
   $("welcomeExploreBtn").addEventListener("click", () => closeWelcome(false));
 
-  // Real personal Gmail buttons wired to /api/personal/*
-  const btnConnect = $("btnConnectGoogle");
-  if (btnConnect) {
-    btnConnect.addEventListener("click", async () => {
-      try {
-        const r = await fetch("/api/personal/oauth/start", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
-        const d = await r.json();
-        if (r.ok && d.auth_url) {
-          window.location.assign(d.auth_url);
-        } else {
-          $("gmailStatusText").textContent = `Estado: ${d.status || "BLOQUEADO"} — ${d.error || "Configura OAuth local"}`;
-          showToast(d.error || "OAuth no configurado localmente.");
-        }
-      } catch (_) {
-        showToast("Error iniciando conexión con Google.");
-      }
-    });
-  }
-  const btnDisc = $("btnDisconnectGoogle");
-  if (btnDisc) {
-    btnDisc.addEventListener("click", async () => {
-      const r = await fetch("/api/personal/disconnect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const d = await r.json();
-      personalHistory = [];
-      renderHistory([]);
-      await loadPersonalState();
-      showToast(r.ok ? `Desconectado (remoto: ${d.remote_revoked})` : (d.error || "No hay sesión personal activa."));
-    });
-  }
-  const btnDel = $("btnDeleteImported");
-  if (btnDel) {
-    btnDel.addEventListener("click", async () => {
-      const r = await fetch("/api/personal/delete_data", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmed: true }),
-      });
-      const d = await r.json();
-      personalHistory = [];
-      renderHistory([]);
-      await loadPersonalState();
-      showToast(r.ok ? `Eliminados ${d.deleted} registros importados.` : (d.error || "No hay sesión personal activa."));
-    });
-  }
   $("repeatTourBtn").addEventListener("click", () => showTourStep(0));
   $("tourPrevBtn").addEventListener("click", () => showTourStep(tourStep - 1));
   $("tourNextBtn").addEventListener("click", () => showTourStep(tourStep + 1));
@@ -891,66 +603,6 @@
     if (!localStorage.getItem("finex_tutorial_seen")) {
       $("welcomeModal").classList.add("open");
     }
-  } catch (_) {}
-
-  const spaceSel = $("appSpaceSelect");
-  if (spaceSel) {
-    spaceSel.addEventListener("change", (e) => {
-      currentSpace = e.target.value;
-      $("sessionNotice").textContent = "";
-      if (currentSpace === "demo") {
-        clearTimeout(jobTimer);
-        $("personalTxList").replaceChildren();
-        $("txSummary").textContent = $("gmailStatusText").textContent = $("personalQuotaText").textContent = "";
-        renderJob(null, false);
-      }
-      loadDashboard();
-    });
-  }
-  const btnAuth = $("btnAuthorizePilot");
-  if (btnAuth) {
-    btnAuth.addEventListener("click", async () => {
-      const sources = [];
-      if ($("srcPichincha") && $("srcPichincha").checked) sources.push("banco_pichincha");
-      if ($("srcDeuna") && $("srcDeuna").checked) sources.push("deuna");
-      const r = await fetch("/api/personal/consent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sources,
-          period_start: $("personalStart").value,
-          period_end: $("personalEnd").value,
-          batch_limit: 5,
-          confirmed: true,
-        }),
-      });
-      const d = await r.json();
-      showToast(r.ok ? "Piloto autorizado (máx. 5 correos)." : (d.error || "Error autorizando piloto."));
-      await loadPersonalState();
-    });
-  }
-  const btnSync = $("btnSyncNow");
-  if (btnSync) {
-    btnSync.addEventListener("click", async () => {
-      const r = await fetch("/api/personal/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batch_limit: 5 }),
-      });
-      const d = await r.json();
-      showToast(r.ok ? `Importados: ${d.inserted}, duplicados: ${d.duplicates_flagged}` : (d.error || "Error importando."));
-      await loadPersonalState();
-    });
-  }
-
-  // Respect URL query params (?mode=personal&view=sources) after OAuth 303 redirect
-  try {
-    const uq = new URLSearchParams(window.location.search);
-    if (uq.get("mode") === "personal" && spaceSel) {
-      currentSpace = "personal";
-      spaceSel.value = "personal";
-    }
-    if (uq.get("view")) setView(uq.get("view"));
   } catch (_) {}
 
   loadDashboard();

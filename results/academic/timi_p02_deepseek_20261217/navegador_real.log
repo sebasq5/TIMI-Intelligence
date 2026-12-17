@@ -1,0 +1,5 @@
+PASS navegador sintético P00
+PASS navegador sintético P01
+PASS navegador sintético P02
+PASS navegador sintético P02 escritura confirmada y saldo verificado por SQL
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000943', 'daily_budget_usd': '0.01', 'monthly_spent_usd': '0.000943', 'monthly_budget_usd': '0.01', 'daily_calls': 9, 'monthly_calls': 9, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

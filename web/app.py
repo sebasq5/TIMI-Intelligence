@@ -36,6 +36,7 @@ LAB_ROOT = Path(__file__).resolve().parent.parent
 if str(LAB_ROOT) not in sys.path:
     sys.path.insert(0, str(LAB_ROOT))
 
+from web.personal_ui import PersonalUI, statement_accounts, valid_preferences
 from agent.academic import AcademicLedger, LocalAgent
 from agent.formatter import fmt_usd, format_natural_spanish, human_status_label
 from agent.server import SecureAgentServer
@@ -59,6 +60,9 @@ from security.guards import inspect_untrusted_text
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ALLOWED_STATIC = {
+    "/lab": ("lab.html", "text/html; charset=utf-8"),
+    "/personal.css": ("personal.css", "text/css; charset=utf-8"),
+    "/personal.js": ("personal.js", "application/javascript; charset=utf-8"),
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
@@ -69,6 +73,7 @@ ALLOWED_STATIC = {
     "/assets/timi-avatar.png": ("assets/timi-avatar.png", "image/png"),
 }
 MAX_HISTORY_PER_OWNER = 50
+PERSONAL_SESSION_SECONDS = 30 * 24 * 60 * 60
 
 
 def _norm(text: str) -> str:
@@ -104,23 +109,35 @@ class FinexWebState:
             config_path=oauth_config_path,
             client=gmail_client,
         )
+        self.ui = PersonalUI(db_path.parent / "timi_ui.sqlite3")
         self.sync_store = PersonalSyncStore(db_path.parent / "personal_imported.sqlite3")
         # Opaque personal sessions bound ONLY to Google-verified email (NEVER demo sessions!)
         self.session_db = db_path.parent / "browser_sessions.sqlite3"
         self.session_db.touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(self.session_db)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, account TEXT, expires REAL)")
+            columns = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
+            if 'extended' not in columns:
+                db.execute("ALTER TABLE sessions ADD COLUMN extended INTEGER NOT NULL DEFAULT 0")
+                db.execute("UPDATE sessions SET expires=expires+?, extended=1 WHERE expires>?", (PERSONAL_SESSION_SECONDS-3600, time.time()))
+                db.commit()
         self.history_lock = threading.Lock()
         self.historical_jobs: dict[str, HistoricalSyncJob] = {}
         self.personal_agent = PersonalAgent(db_path.parent / "personal_imported.sqlite3")
+        self.habit_lock = threading.Lock()
+        self.personal_agent.habit_decisions = lambda owner: self.ui.read(owner).get("habits", {})
+        from finance.habits import attach_operation_times
+        self.personal_agent.habit_records = lambda owner, rows: attach_operation_times(rows, self.sync_store.list_transactions(owner), self.ui.read(owner).get("operation_times", {}))
+        self.personal_agent.group_records = lambda owner, rows: statement_accounts(self.sync_store.db_path, owner, rows)
+        self.personal_agent.habit_context = lambda owner: self.ui.read(owner).get("profile", {}).get("university_break")
 
-    def issue_personal_cookie_session(self, verified_email: str, ttl_s: int = 3600) -> str:
+    def issue_personal_cookie_session(self, verified_email: str, ttl_s: int = PERSONAL_SESSION_SECONDS) -> str:
         tok = secrets.token_urlsafe(32)
         sid = hashlib.sha256(tok.encode()).hexdigest()
         account = self.oauth.vault.encrypt_json({"email": verified_email}, aad=sid.encode())
         with closing(sqlite3.connect(self.session_db)) as db, db:
             db.execute("DELETE FROM sessions WHERE expires <= ?", (time.time(),))
-            db.execute("INSERT INTO sessions VALUES (?,?,?)", (sid, account, time.time() + ttl_s))
+            db.execute("INSERT INTO sessions (sid,account,expires,extended) VALUES (?,?,?,1)", (sid, account, time.time() + ttl_s))
         return tok
 
     def resolve_personal_session(self, cookie_header: str | None) -> str | None:
@@ -142,6 +159,14 @@ class FinexWebState:
             for sid, account in db.execute("SELECT sid, account FROM sessions").fetchall():
                 if self.oauth.vault.decrypt_json(account, aad=sid.encode())["email"] == email:
                     db.execute("DELETE FROM sessions WHERE sid=?", (sid,))
+
+    def clear_personal_session(self, cookie_header: str | None) -> None:
+        cookie = SimpleCookie(); cookie.load(cookie_header or '')
+        morsel = cookie.get('finex_personal_sid')
+        if morsel:
+            sid = hashlib.sha256(morsel.value.encode()).hexdigest()
+            with closing(sqlite3.connect(self.session_db)) as db, db:
+                db.execute('DELETE FROM sessions WHERE sid=?', (sid,))
 
     def _owner_from_session(self, session_id: str) -> str | None:
         for owner, sid in self.sessions.items():
@@ -478,6 +503,17 @@ def make_handler(state: FinexWebState):
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid Host"})
                 return
             parsed = urlparse(self.path)
+            if parsed.path == "/api/academic/research":
+                docs = LAB_ROOT / "docs" / "academic"
+                deepseek_metrics = LAB_ROOT / "results/academic/timi_p02_cierre_20261217/metrics.json"
+                self._send_json(200, {
+                    "metrics": json.loads((LAB_ROOT / "results/academic/metrics.json").read_text()),
+                    "deepseek_metrics": json.loads(deepseek_metrics.read_text()) if deepseek_metrics.is_file() else None,
+                    "config": json.loads((docs / "model_config.json").read_text()),
+                    "documents": {name: (docs / name).read_text() for name in
+                                  ("P00.txt", "P01.txt", "P02.txt", "ARQUITECTURA.md", "EVIDENCIA_EJECUCION.md")},
+                })
+                return
             if parsed.path == "/api/runtime":
                 provider = state.personal_agent.provider
                 self._send_json(200, {
@@ -526,7 +562,7 @@ def make_handler(state: FinexWebState):
                     psid = state.issue_personal_cookie_session(res["email"])
                     self.send_response(HTTPStatus.SEE_OTHER)
                     self.send_header("Location", "/?mode=personal&view=sources")
-                    self.send_header("Set-Cookie", f"finex_personal_sid={psid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600")
+                    self.send_header("Set-Cookie", f"finex_personal_sid={psid}; HttpOnly; SameSite=Lax; Path=/; Max-Age={PERSONAL_SESSION_SECONDS}")
                     self.send_header("Set-Cookie", "finex_oauth_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
                     self.send_header("Cache-Control", "no-store")
                     self._add_security_headers()
@@ -550,6 +586,20 @@ def make_handler(state: FinexWebState):
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal no autenticada (modo demo no tiene acceso a datos personales)."})
                     return
                 txs = state.sync_store.list_transactions(email)
+                with closing(sqlite3.connect(state.sync_store.db_path)) as classification_db:
+                    annotations = {r[0]:r[1:] for r in classification_db.execute("SELECT record_id,category,subcategory,provenance FROM timi_classifications WHERE owner_id=? AND state='active'", (email,))}
+                    has_statements = classification_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='statement_movements'").fetchone()
+                    statement_join = "LEFT JOIN statement_movements m ON c.record_id='pdf:'||m.id AND m.owner_id=c.owner_id" if has_statements else "LEFT JOIN (SELECT NULL AS id, NULL AS owner_id, NULL AS tx_date, NULL AS description) m ON 0"
+                    classified_records = [dict(record_id=r[0], category=r[1], subcategory=r[2], provenance=r[3], date=r[4], description=r[5]) for r in classification_db.execute(f"""
+                        SELECT c.record_id,c.category,c.subcategory,c.provenance,COALESCE(m.tx_date,g.tx_date),COALESCE(m.description,g.merchant,'Sin descripción')
+                        FROM timi_classifications c
+                        {statement_join}
+                        LEFT JOIN imported_transactions g ON c.record_id='gmail:'||g.id AND g.owner_id=c.owner_id
+                        WHERE c.owner_id=? AND c.state='active' ORDER BY 5 DESC""",(email,))]
+                for tx in txs:
+                    annotation = annotations.get('gmail:'+str(tx['id']))
+                    if annotation and (str(tx['category']).lower().replace('_',' ') in ('sin clasificar','ingresos','') or tx['category']==annotation[0]):
+                        tx['category'], tx['subcategory'], tx['classification_provenance'] = annotation
                 from agent.personal_agent import rolling_period
                 start,end = rolling_period()
                 snapshot = state.personal_agent.engine.snapshot(email,start,end)
@@ -558,13 +608,26 @@ def make_handler(state: FinexWebState):
                                income=facts["total_income_cents"],expense=facts["total_expense_cents"],
                                categories=facts["top_expense_categories"]) if snapshot["records"] and not snapshot["audit"]["errors"] else None
                 qc = state.sync_store.get_quota_and_consent(email)
+                from finance.habits import analyze, safe_evidence
+                habits = analyze(state.personal_agent.habit_records(email, safe_evidence(snapshot)), state.ui.read(email).get("habits", {}), state.personal_agent.habit_context(email)) if not snapshot["audit"]["errors"] else None
                 raw = json.dumps({
-                    "email": email,
+                    "email": email, "ui": state.ui.read(email), "insights": habits,
+                    "classifications": classified_records,
+                    "window": [start,end], "blocked": bool(snapshot["audit"]["errors"]),
+                    "records": statement_accounts(state.sync_store.db_path, email, snapshot["records"]) if summary else [],
+                    "transfer_review": statement_accounts(state.sync_store.db_path, email, [
+                        {**row, "verification_status": "TRANSFER_REVIEW"}
+                        for row in snapshot["provisional_records"] if row.get("status") == "TRANSFER_REVIEW"
+                    ]) if not snapshot["audit"]["errors"] else [],
+                    "balances": facts["latest_verified_historical_balances"] if not snapshot["audit"]["errors"] else [],
+                    "uncertain": len(snapshot["audit"]["uncertain"]) + len(snapshot["audit"]["provisional"]),
+                    "recurring": facts["recurring_expenses"] if summary else [],
                     "oauth": state.oauth.get_connection_status(email),
                     "quota_and_consent": qc, "summary":summary,
                     "transactions": [
                         {key: tx[key] for key in ("id", "tx_date", "merchant", "entity", "tx_type",
-                                                 "amount_cents", "verification_status", "gmail_msg_id")}
+                                                 "amount_cents", "verification_status", "gmail_msg_id", "category", "currency", "category_auto")}
+                         | {key:tx[key] for key in ('subcategory','classification_provenance') if key in tx}
                         for tx in txs
                     ],
                     "historical": state.historical_jobs[email].snapshot() if email in state.historical_jobs else None,
@@ -572,10 +635,16 @@ def make_handler(state: FinexWebState):
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                session_cookie = SimpleCookie(); session_cookie.load(self.headers.get('Cookie') or '')
+                if session_cookie.get('finex_personal_sid'):
+                    self.send_header('Set-Cookie', f"finex_personal_sid={session_cookie['finex_personal_sid'].value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={PERSONAL_SESSION_SECONDS}")
                 self.send_header("Content-Length", str(len(raw)))
                 self._add_security_headers()
                 self.end_headers()
-                self.wfile.write(raw)
+                try:
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
                 return
 
             if parsed.path == "/api/gmail/status":
@@ -625,6 +694,108 @@ def make_handler(state: FinexWebState):
                 body = loads_strict_json(self.rfile.read(length), max_bytes=65536)
                 if type(body) is not dict:
                     raise ContractError("Expected JSON object")
+                if parsed.path.startswith("/api/personal/"):
+                    owner = state.resolve_personal_session(self.headers.get("Cookie"))
+                    expected = self.headers.get("X-Timi-Owner")
+                    if expected and expected != owner:
+                        self._send_json(403, {"error": "Cuenta diferente"})
+                        return
+                if parsed.path == "/api/personal/clear_conversations":
+                    if not owner:
+                        self._send_json(403, {})
+                        return
+                    validate_allowed_keys(body, frozenset({"confirmed"}), "clear_conversations")
+                    if body.get("confirmed") is not True:
+                        self._send_json(400, {"error": "Se necesita confirmación."})
+                        return
+                    state.personal_agent.memory.clear_conversations(owner)
+                    state.ui.clear_history(owner)
+                    for key in list(state.sync_store._last_context):
+                        if key[0] == owner:
+                            state.sync_store._last_context.pop(key, None)
+                    self._send_json(200, {"updated": True})
+                    return
+                if parsed.path == "/api/personal/habits":
+                    if not owner:
+                        self._send_json(403, {})
+                        return
+                    validate_allowed_keys(body, frozenset({"id", "decision", "category", "subcategory", "confirmed"}), "habits")
+                    habit_id, decision = body.get("id"), body.get("decision")
+                    category, subcategory = body.get("category", ""), body.get("subcategory", "")
+                    if (body.get("confirmed") is not True or decision not in ("confirm", "reject", "correct")
+                        or not isinstance(habit_id, str) or not re.fullmatch(r"[0-9a-f]{64}", habit_id)
+                        or not isinstance(category, str) or not isinstance(subcategory, str)
+                        or len(category.strip()) > 48 or len(subcategory.strip()) > 48
+                        or (decision in ("confirm", "correct") and not category.strip())):
+                        self._send_json(400, {"error": "Revisa los datos de la decisión."})
+                        return
+                    from finance.habits import analyze, safe_evidence
+                    from agent.personal_agent import rolling_period
+                    with state.habit_lock:
+                        start, end = rolling_period()
+                        snapshot = state.personal_agent.engine.snapshot(owner, start, end)
+                        if snapshot["audit"]["errors"]:
+                            self._send_json(409, {"error": "Los datos necesitan revisión."})
+                            return
+                        saved = state.ui.read(owner).get("habits", {})
+                        pattern = next((h for h in analyze(state.personal_agent.habit_records(owner, safe_evidence(snapshot)), saved, state.personal_agent.habit_context(owner))["habits"] if h["id"] == habit_id), None)
+                        if pattern is None:
+                            self._send_json(404, {"error": "La pista ya no está disponible."})
+                            return
+                        import datetime
+                        previous = saved.get(habit_id, {})
+                        history = previous.get("history", [])[-19:]
+                        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                        history.append({"action": decision, "at": now, "source": "usuario",
+                                        "category": category.strip(), "subcategory": subcategory.strip(),
+                                        "evidence_digest": pattern["evidence_digest"], "evidence_count": pattern["count"],
+                                        "first": pattern["first"], "latest": pattern["latest"]})
+                        saved[habit_id] = {"status": "rejected" if decision == "reject" else "confirmed",
+                                           "created_at": previous.get("created_at", now), "updated_at": now, "source": "usuario",
+                                           "category": category.strip() if decision != "reject" else "",
+                                           "subcategory": subcategory.strip() if decision != "reject" else "",
+                                           "evidence_count": pattern["count"], "latest": pattern["latest"], "history": history}
+                        state.ui.save(owner, "habits", saved)
+                    self._send_json(200, {"updated": True})
+                    return
+                if parsed.path == '/api/personal/classification/revert':
+                    if not owner or body.get('confirmed') is not True or not isinstance(body.get('record_id'),str) or not re.fullmatch(r'(?:pdf|gmail):\d+',body['record_id']):
+                        self._send_json(400, {}); return
+                    validate_allowed_keys(body, frozenset({'record_id','confirmed'}), 'classification_revert')
+                    with closing(sqlite3.connect(state.sync_store.db_path)) as db, db:
+                        changed = db.execute("UPDATE timi_classifications SET state='reverted' WHERE owner_id=? AND record_id=? AND state='active'",(owner,body['record_id'])).rowcount
+                    self._send_json(200 if changed else 409, {'updated':bool(changed)}); return
+                if parsed.path == '/api/personal/category/revert':
+                    if not owner or body.get('confirmed') is not True or type(body.get('tx_id')) is not int:
+                        self._send_json(400, {}); return
+                    validate_allowed_keys(body, frozenset({'tx_id','confirmed'}), 'category_revert')
+                    if not state.sync_store.revert_automatic_category(owner, body['tx_id']):
+                        self._send_json(409, {'error':'La clasificación ya no se puede revertir.'}); return
+                    self._send_json(200, {'updated':True}); return
+                if parsed.path in ("/api/personal/ui", "/api/personal/category"):
+                    if not owner:
+                        self._send_json(403, {})
+                        return
+                    if parsed.path.endswith("/ui"):
+                        validate_allowed_keys(body, frozenset({"key","value"}), "ui")
+                        key, value = body.get("key"), body.get("value")
+                        if not valid_preferences(key, value):
+                            self._send_json(400, {})
+                            return
+                        state.ui.save(owner, key, value)
+                    else:
+                        validate_allowed_keys(body, frozenset({"tx_id","category","confirmed"}), "category")
+                        category = body.get("category")
+                        if (body.get("confirmed") is not True or type(body.get("tx_id")) is not int
+                                or category not in ("Alimentación","Transporte","Hogar","Salud","Compras",
+                                                    "Educación","Ocio","Servicios","Otros","Sin clasificar")):
+                            self._send_json(400, {})
+                            return
+                        if not state.sync_store.set_category(owner, body["tx_id"], category):
+                            self._send_json(404, {})
+                            return
+                    self._send_json(200, {"updated": True})
+                    return
                 if parsed.path == "/api/personal/oauth/start":
                     validate_allowed_keys(body, frozenset({"redirect_uri"}), "oauth_start")
                     expected_redir = f"http://{self.headers.get('Host', '127.0.0.1:8765')}/oauth/callback"
@@ -692,10 +863,23 @@ def make_handler(state: FinexWebState):
                         if msg_ids:
                             state.sync_store.reserve_quota(email, len(msg_ids))
                         extracted = []
+                        operation_times = {}
+                        from finance.habits import explicit_operation_time
                         for mid in msg_ids:
                             m = state.oauth.client.get_message(access_token, mid)
-                            extracted.append(extract_from_email(email, m["id"], m["from"], m["subject"], m["body_text"]))
+                            item = extract_from_email(email, m["id"], m["from"], m["subject"], m["body_text"])
+                            extracted.append(item)
+                            if item.sender_domain_match and not item.injection_detected:
+                                stamp = explicit_operation_time(m["body_text"], item.tx_date)
+                                if stamp:
+                                    operation_times[item.gmail_msg_id] = stamp
                         ing = state.sync_store.ingest_extracted(extracted)
+                        if operation_times:
+                            with state.habit_lock:
+                                saved_times = state.ui.read(email).get("operation_times", {})
+                                saved_times.update(operation_times)
+                                state.ui.save(email, "operation_times", saved_times)
+                        state.ui.save(email, "updated", int(time.time()))
                         self._send_json(HTTPStatus.OK, {"fetched": len(msg_ids), **ing, "quota": state.sync_store.get_quota_and_consent(email)})
                     except (PilotPolicyError, OAuthStateError) as exc:
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
@@ -739,7 +923,10 @@ def make_handler(state: FinexWebState):
                             max_messages=body.get("max_messages"),
                         )
                         state.historical_jobs[email] = job
-                        threading.Thread(target=job.run, daemon=True).start()
+                        def run_import():
+                            if job.run()["status"] == "completed":
+                                state.ui.save(email, "updated", int(time.time()))
+                        threading.Thread(target=run_import, daemon=True).start()
                     self._send_json(HTTPStatus.ACCEPTED, {"started": True, "state": job.snapshot()})
                     return
 
@@ -831,25 +1018,150 @@ def make_handler(state: FinexWebState):
                     if email is None:
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal requerida"})
                         return
-                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso", "use_agent"}), "personal_chat")
+                    validate_allowed_keys(body, frozenset({"message", "ref_date_iso", "use_agent","conversation"}), "personal_chat")
+                    conversation = body.get("conversation", email)
+                    if not isinstance(conversation, str) or len(conversation)>256:
+                        self._send_json(400, {})
+                        return
                     sec = inspect_untrusted_text(str(body.get("message", "")), source_kind="PERSONAL_QUERY")
                     if not sec.allowed:
                         self._send_json(HTTPStatus.OK, {"status": "DENIED", "security_code": sec.code, "natural_reply": "Solicitud bloqueada por política de seguridad."})
                         return
                     msg_txt = str(body["message"])
-                    if body.get("use_agent") is True:
-                        ans = state.personal_agent.run(email, email, msg_txt)
+                    from agent.conversation import prepare
+                    import datetime
+                    from zoneinfo import ZoneInfo
+                    reference = (datetime.date.fromisoformat(body["ref_date_iso"]) if body.get("ref_date_iso") else datetime.datetime.now(ZoneInfo("America/Guayaquil")).date())
+                    prepared = prepare(state.personal_agent.memory, email, conversation, msg_txt, reference,
+                        classify_change=lambda text, missing: state.personal_agent.is_new_topic(email, conversation, text, missing))
+                    if "reply" in prepared:
+                        self._send_json(HTTPStatus.OK, {"status": "NEEDS_CLARIFICATION", "natural_reply": prepared["reply"], "options": prepared["options"]})
+                        return
+                    msg_txt = prepared["text"]
+                    period_override = prepared.get("period")
+                    requested_override = period_override
+                    if period_override and period_override[0] <= reference.isoformat() < period_override[1]:
+                        period_override = (period_override[0], reference.isoformat())
+                    from finance.grouped_expenses import requested_shape
+                    from agent.conversation import _last_context
+                    group_shape = requested_shape(msg_txt)
+                    previous_group = _last_context(state.personal_agent.memory, email, conversation)
+                    original_text = str(body['message'])
+                    group_followup = bool(previous_group and previous_group.get('group_shape') and re.match(r'^\s*[¿?]?(?:y\s+|el\s+anterior|solo\s+|solamente\s+|expl[ií]ca|no entiendo)', original_text, re.I))
+                    grouping_intent = bool(re.search(r'\b(?:agrup\w*|clasific\w*|orden\w*|ranking|desglos\w*)\b', msg_txt, re.I))
+                    from finance.local_insights import intent as local_intent, answer as local_answer
+                    from finance.semantic_query import parse as parse_semantic, execute as execute_semantic
+                    semantic_query = parse_semantic(msg_txt)
+                    semantic_period = requested_override
+                    if not semantic_query and previous_group and previous_group.get('semantic_contract') and re.fullmatch(r'\s*[¿?]?(?:y\s+)?(?:el\s+anterior|el\s+mes\s+pasado|la\s+semana\s+pasada|este\s+mes)[.!?¿ ]*', original_text, re.I):
+                        from finance.semantic_query import Query
+                        semantic_query = Query(**previous_group['semantic_contract'])
+                    if semantic_query and previous_group and previous_group.get('semantic_contract') and re.match(r'^\s*[¿?]?(?:y\s+|simula|simular|reduce|reducir|ahorra|ahorrar)', original_text, re.I):
+                        from dataclasses import replace
+                        prior = previous_group['semantic_contract']
+                        if not any((semantic_query.category, semantic_query.subcategory, semantic_query.small, semantic_query.merchant, semantic_query.recipient, semantic_query.account, semantic_query.source, semantic_query.private_category)):
+                            semantic_query = replace(semantic_query, **{k:prior.get(k) for k in ('category','subcategory','merchant','recipient','account','source','private_category')}, small=bool(prior.get('small')))
+                        if not semantic_period:
+                            semantic_period = tuple(previous_group['period'])
+                    local_kind = local_intent(msg_txt)
+                    if local_kind in ('food','transport'):
+                        from agent.conversation import _category
+                        if _category(_norm(msg_txt)):
+                            local_kind = None  # Existing deterministic category engine handles this request.
+                    if not local_kind and previous_group and previous_group.get('local_intent') and re.match(r'^\s*[¿?]?(?:y\s+|el\s+anterior|expl[ií]ca|no entiendo)', original_text, re.I):
+                        local_kind = previous_group['local_intent']
+                    explicit_entity = bool(re.search(r'\b(?:cuenta|fuente|comercio|destinatario|beneficiario|remitente|categor[ií]a)\s*"', msg_txt, re.I))
+                    if explicit_entity and semantic_query is None:
+                        ans = {'status':'NEEDS_CLARIFICATION', 'natural_reply':'No pude aplicar con seguridad todos los filtros indicados. Reformula la consulta con una entidad por filtro.'}
+                    elif semantic_query:
+                        from finance.semantic_query import interpret_with_deepseek
+                        original_semantic = parse_semantic(original_text)
+                        semantic_followup = bool(re.match(r'^\s*[¿?]?(?:y\s+|el\s+anterior|simula|simular|reduce|reducir|ahorra|ahorrar)', original_text, re.I))
+                        context_needed = semantic_followup and (original_semantic is None or not any((original_semantic.category, original_semantic.subcategory, original_semantic.small, original_semantic.merchant, original_semantic.recipient, original_semantic.account, original_semantic.source, original_semantic.private_category)))
+                        verified_query, validation = interpret_with_deepseek(
+                            state.personal_agent.provider, email, conversation, msg_txt, semantic_query,
+                            previous_group.get('semantic_contract') if previous_group and context_needed else None)
+                        if verified_query is None:
+                            if validation == 'privacy_blocked':
+                                ans = {'status':'NEEDS_CLARIFICATION', 'natural_reply':'No puedo enviar esa consulta sin riesgo de revelar datos privados. Reformúlala con términos generales; tus datos permanecen en este equipo.'}
+                            else:
+                                ans = {'status':'NEEDS_CLARIFICATION', 'natural_reply':'No pude confirmar todos los filtros de esa consulta. ¿Puedes reformularla indicando el cálculo y los filtros que quieres usar?'}
+                        else:
+                            ans = execute_semantic(state.personal_agent.engine, email, verified_query, semantic_period, reference, enrich=state.personal_agent.group_records)
+                            ans['semantic_validation'] = validation
+                        if ans.get('period'):
+                            state.personal_agent.memory.record_turn(email, conversation, {'plan':['canonical_filtered_query'], 'period':[ans['period']['start'], ans['period']['end']], 'semantic_contract':ans['semantic_contract']})
+                    elif local_kind and not (group_shape or group_followup or grouping_intent):
+                        local_period = requested_override or (tuple(previous_group['period']) if previous_group and previous_group.get('local_intent') and re.match(r'^\s*[¿?]?(?:y\s+|expl[ií]ca|no entiendo)', original_text, re.I) else None)
+                        ans = local_answer(state.personal_agent.engine, email, local_kind, local_period, reference)
+                        if ans.get('period'):
+                            state.personal_agent.memory.record_turn(email,conversation,{'plan':['local_insights'],'period':[ans['period']['start'],ans['period']['end']],'local_intent':local_kind})
+                    elif group_shape or group_followup or grouping_intent:
+                        ans = state.personal_agent.run(email, conversation, msg_txt, today=reference, period_override=requested_override,
+                            group_override=previous_group['group_shape'] if group_followup and not group_shape else None,
+                            category_override=prepared.get('category') if group_followup else None)
+                    elif prepared.get("recipient"):
+                        from agent.conversation import recipient_result
+                        ans = recipient_result(state.personal_agent.engine, email, prepared["recipient"], period_override)
+                        if ans.get("status") != "INCONSISTENT":
+                            state.personal_agent.memory.record_turn(email, conversation, {"plan": ["recipient_expense"], "period": list(requested_override or period_override), "recipient": prepared["recipient"]})
+                    elif prepared.get("category") and prepared["category"] not in ("alimentacion", "transporte"):
+                        from agent.conversation import category_result
+                        ans = category_result(state.personal_agent.engine, email, prepared["category"], period_override)
+                        if ans.get("status") != "INCONSISTENT":
+                            state.personal_agent.memory.record_turn(email, conversation, {"plan": ["gastos_por_rubro"], "period": list(requested_override or period_override), "category": prepared["category"]})
+                    elif body.get("use_agent") is True:
+                        ans = state.personal_agent.run(email, conversation, msg_txt, today=reference, period_override=requested_override)
                     else:
-                        ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"))
-                        if ans.get("exact_amount_cents") is not None:
+                        # Keep a follow-up attached to the most recent agent period.
+                        if re.search(r"\b(?:y\s+)?sol(?:o|amente)\s+(?:en\s+)?(?:alimentaci[oó]n|comida)\b", msg_txt, re.I):
+                            from datetime import date, timedelta
+                            from agent.conversation import _last_context
+                            previous = _last_context(state.personal_agent.memory, email, conversation)
+                            if previous:
+                                start, end = previous["period"]
+                                state.sync_store._last_context[(email, conversation)] = {
+                                    "period_start": start,
+                                    "period_end": (date.fromisoformat(end) + timedelta(days=1)).isoformat(),
+                                    "category": None, "entity": None,
+                                }
+                            else:
+                                state.sync_store._last_context.pop((email, conversation), None)
+                        ans = state.sync_store.answer_personal_query(email, msg_txt, body.get("ref_date_iso"), conversation_id=conversation, period_override=period_override)
+                        if ans.get("period_start") and ans.get("period_end") and ans.get("intent") in ("TOTAL_EXPENSES", "TOTAL_INCOME"):
                             from datetime import date,timedelta
                             end = date.fromisoformat(ans["period_end"])-timedelta(days=1)
-                            state.personal_agent.memory.record_turn(email,email,dict(plan=["resumen_financiero"],period=[ans["period_start"],end.isoformat()]))
-                        if ans.get("status") in ("CLARIFICATION_REQUIRED", "OUT_OF_SCOPE"):
-                            ans = state.personal_agent.run(email, email, msg_txt)
+                            state.personal_agent.memory.record_turn(email,conversation,dict(plan=["gastos_por_rubro" if ans.get("category") else "resumen_financiero"],period=list(requested_override or (ans["period_start"],end.isoformat())),category=ans.get("category")))
+                        # A sum does not answer a ranking question. Let the agent
+                        # select the category-analysis tool instead.
+                        ranking = re.search(r"(?:en qu[eé]|d[oó]nde|qu[eé] categor[ií]a).{0,45}(?:m[aá]s|mayor)", msg_txt, re.I)
+                        patterns = re.search(r"\b(?:h[aá]bitos?|hormiga|patrones?|suscripci[oó]n|suscripciones|recurrentes?|nocturn[oa]s?|noche|horarios?|almuerzos?|descansos?|d[ií]as de la semana)\b", msg_txt, re.I)
+                        if ranking or patterns or ans.get("status") in ("CLARIFICATION_REQUIRED", "OUT_OF_SCOPE"):
+                            ans = state.personal_agent.run(email, conversation, msg_txt, today=reference, period_override=requested_override)
+                    from agent.personal_narrative import present_deterministic
+                    ans = present_deterministic(ans)
+                    if requested_override != period_override and not ans.get('effective_period') and ans.get('status') not in ('ERROR', 'DENIED', 'NEEDS_CLARIFICATION', 'CLARIFICATION_REQUIRED', 'OUT_OF_SCOPE'):
+                        ans['natural_reply'] += f" Período solicitado: {requested_override[0]} al {requested_override[1]}; consulté hasta {period_override[1]}. La cobertura puede ser incompleta."
+                        ans['requested_period'] = {'start':requested_override[0], 'end':requested_override[1]}
+                        ans['effective_period'] = {'start':period_override[0], 'end':period_override[1]}
+                    if prepared.get("resolved") and ans.get("status") not in ("ERROR", "BUDGET_EXCEEDED", "NEEDS_CLARIFICATION", "CLARIFICATION_REQUIRED", "OUT_OF_SCOPE", "DENIED"):
+                        from agent.conversation import complete
+                        complete(state.personal_agent.memory, email, conversation)
+                    elif prepared.get("resolved") and ans.get("status") in ("ERROR", "BUDGET_EXCEEDED"):
+                        ans["natural_reply"] = "No pude terminar la consulta. Guardé tu selección para intentarlo de nuevo."
+                        ans["options"] = ["Continuar"]
                     self._send_json(HTTPStatus.OK, ans)
                     return
 
+                if parsed.path == "/api/personal/logout":
+                    state.clear_personal_session(self.headers.get("Cookie"))
+                    raw = b'{"logged_out":true}'
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Set-Cookie", "finex_personal_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self._add_security_headers(); self.end_headers(); self.wfile.write(raw)
+                    return
                 if parsed.path == "/api/personal/disconnect":
                     email = state.resolve_personal_session(self.headers.get("Cookie"))
                     if email is None:
@@ -874,6 +1186,10 @@ def make_handler(state: FinexWebState):
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Sesión personal y confirmación explícita requeridas"})
                         return
                     deleted = state.sync_store.delete_all_owner_data(email)
+                    state.personal_agent.memory.clear_owner_memory(email)
+                    state.ui.clear_history(email)
+                    state.ui.clear_habits(email)
+                    state.ui.clear_operation_times(email)
                     self._send_json(HTTPStatus.OK, {"deleted": deleted})
                     return
 
@@ -911,7 +1227,10 @@ def make_handler(state: FinexWebState):
 
             try:
                 if parsed.path == "/api/academic/run":
-                    validate_allowed_keys(body, frozenset({"session_id","message","run_id"}), "academic")
+                    validate_allowed_keys(body, frozenset({"session_id","message","run_id","prompt"}), "academic")
+                    prompt = body.get("prompt","P01")
+                    if prompt not in ("P00","P01","P02"):
+                        raise ContractError("Prompt inválido")
                     sid, message = body.get("session_id"), body.get("message")
                     if not isinstance(sid,str) or not isinstance(message,str) or not message.strip() or len(message.encode())>1500:
                         raise ContractError("Solicitud académica inválida")
@@ -943,7 +1262,7 @@ def make_handler(state: FinexWebState):
                         self.send_header("Connection","close")
                         self._add_security_headers()
                         self.end_headers()
-                        result = state.academic_agent.run(owner,sid,message,event=emit,cancelled=lambda:disconnected or stop.is_set())
+                        result = state.academic_agent.run(owner,sid,message,prompt=prompt,event=emit,cancelled=lambda:disconnected or stop.is_set())
                         cutoff = time.monotonic()
                         state.academic_pending = {k:v for k,v in state.academic_pending.items() if v[2]>cutoff}
                         for item in result["proposals"][:8]:

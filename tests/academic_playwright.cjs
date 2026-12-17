@@ -2,7 +2,7 @@ const { chromium } = require(process.env.FINEX_PLAYWRIGHT_MODULE || 'playwright'
 (async () => {
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport:{width:1360,height:900}});
-  await page.goto(process.env.FINEX_TEST_URL || 'http://127.0.0.1:8796/');
+  await page.goto(process.env.FINEX_TEST_URL || 'http://127.0.0.1:8796/lab');
   await page.locator('#welcomeExploreBtn').click();
   await page.locator('[data-view=demo-config]').click();
   await page.locator('#modeSelect').selectOption('academic');

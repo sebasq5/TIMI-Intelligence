@@ -1,10 +1,70 @@
+# ============================================================
+# TIMI Intelligence · archivos excluidos del control de versiones
+# ============================================================
+
+# Entornos virtuales y dependencias locales
+.venv/
+venv/
+node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
-data/
-*.sqlite3
-*.sqlite3-journal
-*.sqlite3-wal
-*.bak
-oauth_tokens/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Variables de entorno y configuración con secretos
+.env
+.env.*
+!.env.example
 *.env
+
+# Claves API, credenciales OAuth y material criptográfico
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+.vault.key
+vault.key
+*.enc.json
+*.token
+tokens/
+oauth_tokens/
+client_secret*.json
+google_oauth_client.json
+credentials*.json
+service_account*.json
+secrets/
+*.secret
+
+# Bases de datos personales, respaldos y volcados
+data/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.bak
+*.backup
+*.dump
+*.sql.gz
+backups/
+
+# Correos reales y exportaciones de buzón
+*.eml
+*.mbox
+*.msg
+mail_exports/
+emails/
+correos/
+*.maildir/
+
+# Artefactos de empaquetado y temporales
+dist/
+build/
+*.zip
+*.tar.gz
+*.log.tmp

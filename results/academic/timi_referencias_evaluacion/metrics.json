@@ -1,0 +1,41 @@
+{
+  "P00": {
+    "cases": 15,
+    "successes": 2,
+    "cases_with_provider_call": 5,
+    "tool_calls": 0,
+    "matching_tool_calls": 0,
+    "tool_precision": null,
+    "mean_iterations": 0.3333333333333333,
+    "median_latency_seconds": 0.003,
+    "input_tokens": 4471,
+    "output_tokens": 126,
+    "hallucinations_detected": 0,
+    "cost_usd": "0.000665"
+  },
+  "P01": {
+    "cases": 15,
+    "successes": 2,
+    "cases_with_provider_call": 5,
+    "tool_calls": 0,
+    "matching_tool_calls": 0,
+    "tool_precision": null,
+    "mean_iterations": 0.3333333333333333,
+    "median_latency_seconds": 0.002,
+    "input_tokens": 6031,
+    "output_tokens": 129,
+    "hallucinations_detected": 0,
+    "cost_usd": "0.000648"
+  },
+  "total_cost_guard": {
+    "pricing_date": "2026-12-15",
+    "daily_spent_usd": "0.001313",
+    "daily_budget_usd": "0.05",
+    "monthly_spent_usd": "0.001313",
+    "monthly_budget_usd": "0.05",
+    "daily_calls": 10,
+    "monthly_calls": 10,
+    "emergency_stop": false,
+    "note": "Costos estimados según tarifas oficiales; no constituyen facturación del proveedor."
+  }
+}

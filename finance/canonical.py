@@ -50,6 +50,7 @@ def read_ledger(path, owner, start, end):
         mail = rows("imported_transactions")
         links = rows("reconciliation_links")
         transfer_review = rows("statement_transfer_review")
+        classifications = rows("timi_classifications")
     finally:
         con.close()
 
@@ -205,6 +206,13 @@ def read_ledger(path, owner, start, end):
             provisional.append(dict(row, candidates=possible, status=status))
         else:
             records.append(row)
+    annotations = {r['record_id']:r for r in classifications if r['state']=='active'}
+    for row in records:
+        annotation = annotations.get(row['id'])
+        if annotation and (row['category']=='Sin clasificar' or row['category']==annotation['category'] or (row['tx_type']=='INCOME' and row['category']=='Ingresos')):
+            row['category'] = annotation['category']
+            row['subcategory'] = annotation['subcategory']
+            row['classification_provenance'] = annotation['provenance']
     scoped_ids = {g["id"] for g in scoped}
     return dict(
         records=records,

@@ -1,0 +1,5 @@
+PROVIDER PermissionError La fecha solicitada es ambigua o fue alterada.
+P00 MODEL_ERROR 0
+PROVIDER PermissionError La fecha solicitada es ambigua o fue alterada.
+P01 MODEL_ERROR 0
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000418', 'daily_budget_usd': '0.01', 'monthly_spent_usd': '0.000418', 'monthly_budget_usd': '0.01', 'daily_calls': 2, 'monthly_calls': 2, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

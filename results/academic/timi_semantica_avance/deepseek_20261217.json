@@ -1,0 +1,71 @@
+{
+  "results": [
+    {
+      "question": "Calcula el promedio semanal del transporte en noviembre de 2026",
+      "baseline": "Query(operation='average', movement_type='EXPENSE', category='Transporte', subcategory=None, frequency='week', order=None, direction='descending', limit=None, percentage=None, amount_cents=None, small=False, unsupported_filter=False)",
+      "accepted": true,
+      "status": "verified_synthetic_model",
+      "wall_seconds": 1.19,
+      "calls": [
+        {
+          "latency_seconds": 1.18,
+          "content": "{\"operation\":\"average\",\"category\":\"Transporte\",\"subcategory\":null,\"frequency\":\"week\",\"order\":null,\"direction\":\"descending\",\"limit\":null,\"percentage\":null,\"amount_cents\":null,\"small\":false,\"other_filter\":false,\"continuation\":false}"
+        }
+      ]
+    },
+    {
+      "question": "¿Cuánto suman los refrigerios durante noviembre de 2026?",
+      "baseline": "Query(operation='sum', movement_type='EXPENSE', category=None, subcategory='Snacks', frequency=None, order=None, direction='descending', limit=None, percentage=None, amount_cents=None, small=False, unsupported_filter=False)",
+      "accepted": true,
+      "status": "verified_synthetic_model",
+      "wall_seconds": 0.84,
+      "calls": [
+        {
+          "latency_seconds": 0.84,
+          "content": "{\"operation\":\"sum\",\"category\":null,\"subcategory\":\"Snacks\",\"frequency\":null,\"order\":null,\"direction\":\"descending\",\"limit\":null,\"percentage\":null,\"amount_cents\":null,\"small\":false,\"other_filter\":false,\"continuation\":false}"
+        }
+      ]
+    },
+    {
+      "question": "Simula reducir el gasto de snacks un 25% en noviembre de 2026",
+      "baseline": "Query(operation='simulation', movement_type='EXPENSE', category=None, subcategory='Snacks', frequency=None, order=None, direction='descending', limit=None, percentage='25', amount_cents=None, small=False, unsupported_filter=False)",
+      "accepted": true,
+      "status": "verified_synthetic_model",
+      "wall_seconds": 1.47,
+      "calls": [
+        {
+          "latency_seconds": 1.47,
+          "content": "{\"operation\":\"simulation\",\"category\":null,\"subcategory\":\"Snacks\",\"frequency\":null,\"order\":null,\"direction\":\"descending\",\"limit\":null,\"percentage\":\"25\",\"amount_cents\":null,\"small\":false,\"other_filter\":false,\"continuation\":false}"
+        }
+      ]
+    },
+    {
+      "question": "Lista los cinco gastos sin clasificar más altos de noviembre de 2026",
+      "baseline": "None",
+      "accepted": false,
+      "status": "unverified_request",
+      "wall_seconds": 1.87,
+      "calls": [
+        {
+          "latency_seconds": 0.86,
+          "content": "{\"operation\":\"list\",\"category\":\"Sin clasificar\",\"subcategory\":null,\"frequency\":null,\"order\":\"amount\",\"direction\":\"descending\",\"limit\":5,\"percentage\":null,\"amount_cents\":null,\"small\":false,\"other_filter\":false,\"continuation\":false}"
+        },
+        {
+          "latency_seconds": 1.01,
+          "content": "{\"operation\":\"list\",\"category\":\"Sin clasificar\",\"subcategory\":null,\"frequency\":null,\"order\":\"amount\",\"direction\":\"descending\",\"limit\":5,\"percentage\":null,\"amount_cents\":null,\"small\":false,\"other_filter\":false,\"continuation\":false}"
+        }
+      ]
+    }
+  ],
+  "cost": {
+    "pricing_date": "2026-12-15",
+    "daily_spent_usd": "0.000723",
+    "daily_budget_usd": "0.05",
+    "monthly_spent_usd": "0.000723",
+    "monthly_budget_usd": "0.05",
+    "daily_calls": 5,
+    "monthly_calls": 5,
+    "emergency_stop": false,
+    "note": "Costos estimados según tarifas oficiales; no constituyen facturación del proveedor."
+  }
+}

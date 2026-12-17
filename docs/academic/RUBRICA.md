@@ -2,9 +2,11 @@
 
 Asignatura Análisis, Procesamiento y Aplicación de IA, unidad RDA 3. Entrega el jueves 17 de diciembre de 2026 a las 22:00 en America/Guayaquil. Fuente de ponderaciones y criterios: transcripción oficial proporcionada por el usuario.
 
+La tabla original se conserva como referencia histórica. Para la evidencia final con DeepSeek y sus limitaciones, véase `docs/ENTREGA_ACADEMICA.md` y `results/academic/timi_p02_cierre_20261217/INFORME.md`. La calificación corresponde al docente y al equipo evaluador.
+
 | Criterio | Puntos | Evidencia o brecha |
 |---|---:|---|
-| Comportamiento de agente | 12 | Trazas de selección de Ollama y observaciones. La finalización de compuestos debe juzgarse con los resultados de evaluación. |
+| Comportamiento de agente | 12 | Trazas históricas y nueva selección real con DeepSeek en el laboratorio sintético. La finalización de compuestos debe juzgarse con los resultados de evaluación. |
 | Diseño de herramientas y alcance | 8 | Registrar movimiento, consultar saldo y resumen por categoría. También definir presupuesto, consultar presupuesto y alerta de exceso. |
 | Persistencia, memoria y errores | 6 | Pruebas de reapertura SQLite, idempotencia, contexto por propietario, rechazo de argumentos y límites. |
 | Ingeniería de prompts | 8 | P00 y P01, con técnicas explicadas en EVALUACION.md. |

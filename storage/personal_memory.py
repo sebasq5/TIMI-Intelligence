@@ -95,6 +95,16 @@ class PersonalMemoryStore:
         finally:
             conn.close()
 
+    def clear_conversations(self, owner_id: str) -> int:
+        """Delete conversational state while retaining explicit long-term knowledge."""
+        conn = self._connect()
+        try:
+            removed = conn.execute("DELETE FROM personal_short_memory WHERE owner_id=?", (owner_id,)).rowcount
+            conn.commit()
+            return removed
+        finally:
+            conn.close()
+
     def clear_owner_memory(self, owner_id: str) -> int:
         conn = self._connect()
         try:

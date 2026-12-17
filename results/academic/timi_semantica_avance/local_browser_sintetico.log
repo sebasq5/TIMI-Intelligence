@@ -1,0 +1,77 @@
+SQL [('Alimentación', 'Almuerzos', 2, 550), ('Alimentación', 'Snacks', 1, 75), ('Transporte', 'Transporte', 2, 255)]
+PASS ¿Cuál es mi promedio semanal de transporte en noviembre de 2026? Del 2026-11-01 al 2026-11-30, encontré $2,55 en Transporte (2 movimientos). En 30 días, el promedio es $0,60 por semana. Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'average', 'movement_type': 'EXPENSE', 'category': 'Transporte', 'subcategory': None, 'frequency': 'week', 'order': None, 'direction': 'descending', 'limit': None, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS ¿Cuánto gasté en snacks en noviembre de 2026? Del 2026-11-01 al 2026-11-30, encontré $0,75 en Snacks (1 movimiento). Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'sum', 'movement_type': 'EXPENSE', 'category': None, 'subcategory': 'Snacks', 'frequency': None, 'order': None, 'direction': 'descending', 'limit': None, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS Simula un ahorro del 50% Del 2026-11-01 al 2026-11-30, encontré $0,75 en Snacks (1 movimiento). Si reduces ese gasto en $0,38, ahorrarías $0,38 en un período equivalente y gastarías $0,37. Es una simulación, no una garantía. Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'simulation', 'movement_type': 'EXPENSE', 'category': None, 'subcategory': 'Snacks', 'frequency': None, 'order': None, 'direction': 'descending', 'limit': None, 'percentage': '50', 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS ¿Cuánto gasté en alimentación y snacks en noviembre de 2026? Del 2026-11-01 al 2026-11-30, encontré $0,75 en Snacks (categoría Alimentación) (1 movimiento). Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'sum', 'movement_type': 'EXPENSE', 'category': 'Alimentación', 'subcategory': 'Snacks', 'frequency': None, 'order': None, 'direction': 'descending', 'limit': None, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS Simula un ahorro del 50% en snacks en noviembre de 2026 Del 2026-11-01 al 2026-11-30, encontré $0,75 en Snacks (1 movimiento). Si reduces ese gasto en $0,38, ahorrarías $0,38 en un período equivalente y gastarías $0,37. Es una simulación, no una garantía. Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'simulation', 'movement_type': 'EXPENSE', 'category': None, 'subcategory': 'Snacks', 'frequency': None, 'order': None, 'direction': 'descending', 'limit': None, 'percentage': '50', 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS Muéstrame los diez gastos sin clasificar de mayor importe en noviembre de 2026 Del 2026-11-01 al 2026-11-30, encontré $32,00 en Sin clasificar (2 movimientos). Estos son los 2 movimientos de mayor importe:
+
+2026-11-07 · Tienda 6 · $20,00
+2026-11-06 · Tienda 5 · $12,00 Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'list', 'movement_type': 'EXPENSE', 'category': 'Sin clasificar', 'subcategory': None, 'frequency': None, 'order': 'amount', 'direction': 'descending', 'limit': 10, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS Lista los cinco gastos sin clasificar más altos de noviembre de 2026 Del 2026-11-01 al 2026-11-30, encontré $32,00 en Sin clasificar (2 movimientos). Estos son los 2 movimientos de mayor importe:
+
+2026-11-07 · Tienda 6 · $20,00
+2026-11-06 · Tienda 5 · $12,00 Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'list', 'movement_type': 'EXPENSE', 'category': 'Sin clasificar', 'subcategory': None, 'frequency': None, 'order': 'amount', 'direction': 'descending', 'limit': 5, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0', 'daily_budget_usd': '0.05', 'monthly_spent_usd': '0', 'monthly_budget_usd': '0.05', 'daily_calls': 0, 'monthly_calls': 0, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'} CALLS [{"latency": 11.68, "payload": {"solicitud": "¿Cuál es mi promedio semanal de transporte en noviembre de 2026?", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Transporte\",\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"week\",\n  \"limit\": null,\n  \"operation\": \"average\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}, {"latency": 12.16, "payload": {"solicitud": "¿Cuánto gasté en snacks en noviembre de 2026?", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": null,\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": null,\n  \"operation\": \"sum\",\n  \"order\": null,\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": \"Snacks\"\n}"}, {"latency": 15.69, "payload": {"solicitud": "Simula un ahorro del 50%", "anterior": {"operation": "sum", "movement_type": "EXPENSE", "category": null, "subcategory": "Snacks", "frequency": null, "order": null, "direction": "descending", "limit": null, "percentage": null, "amount_cents": null, "small": false, "unsupported_filter": false}}, "content": "{\n  \"amount_cents\": null,\n  \"category\": null,\n  \"continuation\": true,\n  \"direction\": \"descending\",\n  \"frequency\": null,\n  \"limit\": null,\n  \"operation\": \"simulation\",\n  \"order\": null,\n  \"other_filter\": false,\n  \"percentage\": \"50\",\n  \"small\": false,\n  \"subcategory\": null\n}"}, {"latency": 15.79, "payload": {"solicitud": "¿Cuánto gasté en alimentación y snacks en noviembre de 2026?", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Alimentación\",\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": null,\n  \"operation\": \"sum\",\n  \"order\": null,\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": \"Snacks\"\n}"}, {"latency": 14.91, "payload": {"solicitud": "Simula un ahorro del 50% en snacks en noviembre de 2026", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": null,\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": null,\n  \"operation\": \"simulation\",\n  \"order\": null,\n  \"other_filter\": false,\n  \"percentage\": \"50\",\n  \"small\": false,\n  \"subcategory\": \"Snacks\"\n}"}, {"latency": 15.86, "payload": {"solicitud": "Muéstrame los diez gastos sin clasificar de mayor importe en noviembre de 2026", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Sin clasificar\",\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": 10,\n  \"operation\": \"list\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}, {"latency": 14.47, "payload": {"solicitud": "Lista los cinco gastos sin clasificar más altos de noviembre de 2026", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Sin clasificar\",\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": 5,\n  \"operation\": \"list\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}, {"latency": 16.96, "payload": {"solicitud": "¿Y el anterior?", "anterior": {"operation": "list", "movement_type": "EXPENSE", "category": "Sin clasificar", "subcategory": null, "frequency": null, "order": "amount", "direction": "descending", "limit": 5, "percentage": null, "amount_cents": null, "small": false, "unsupported_filter": false}}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Sin clasificar\",\n  \"continuation\": true,\n  \"direction\": \"descending\",\n  \"frequency\": null,\n  \"limit\": 5,\n  \"operation\": \"list\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}]
+Traceback (most recent call last):
+  File "/home/sebas/FINEX-Personal-Ready/tests/timi_semantic_real_browser.py", line 71, in <module>
+    print('COST',guard.usage_summary(),'CALLS',json.dumps(planner.calls,ensure_ascii=False),flush=True)
+                         ^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/tests/timi_semantic_real_browser.py", line 65, in run
+    ask('¿Y el anterior?', ['2026-10-01','$0,00'],'list')
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/tests/timi_semantic_real_browser.py", line 51, in ask
+    with page.expect_response(lambda r:'/api/personal/chat' in r.url) as event: page.click('#chatSendBtn')
+         ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/_sync_base.py", line 89, in __exit__
+    self._event.value
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/_sync_base.py", line 54, in value
+    raise exception
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/channel_owner.py", line 394, in finish
+    raise e from None
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/channel_owner.py", line 353, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/utils/zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/page.py", line 818, in result
+    result = await wait
+             ^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/waiter.py", line 201, in wait_for_promise
+    raise rewrite_error_message(
+        e, str(e) + format_log_recording(self._logs)
+    ) from None
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/waiter.py", line 184, in wait_for_promise
+    result = await race([promise, *self._failures])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sebas/FINEX-Personal-Ready/.venv/lib/python3.13/site-packages/playwright/_impl/utils/tasks.py", line 131, in race
+    return winner.result()
+           ~~~~~~~~~~~~~^^
+playwright._impl._errors.TimeoutError: Page.expect_response: Timeout 120000ms exceeded while waiting for event "response"

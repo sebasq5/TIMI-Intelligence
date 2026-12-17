@@ -4,6 +4,7 @@ import json
 import socket
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -186,12 +187,12 @@ class AcademicTest(unittest.TestCase):
             },
         ]
 
-        def exchange(request, timeout):
-            return io.BytesIO(json.dumps(payloads.pop(0)).encode())
+        def exchange(**kwargs):
+            return SimpleNamespace(content=payloads.pop(0)['message']['content'], input_miss_tokens=0, input_hit_tokens=0, output_tokens=0)
 
         agent = LocalAgent(self.ledger)
-        with patch("agent.academic.urllib.request.build_opener") as opener:
-            opener.return_value.open.side_effect = exchange
+        fake = SimpleNamespace(chat_decision=exchange)
+        with patch("agent.providers.ProviderFactory.build", return_value=(fake, fake)):
             paused = agent.run(
                 "owner_ana",
                 "compound",
@@ -252,8 +253,8 @@ class AcademicTest(unittest.TestCase):
             store.review_transaction("owner_ana", dup["id"], "CONFIRMED")
 
     def test_socket_deadline_is_classified_as_timeout(self):
-        with patch("agent.academic.urllib.request.build_opener") as opener:
-            opener.return_value.open.side_effect = socket.timeout()
+        fake = SimpleNamespace(chat_decision=lambda **kwargs: (_ for _ in ()).throw(socket.timeout()))
+        with patch("agent.providers.ProviderFactory.build", return_value=(fake, fake)):
             result = LocalAgent(self.ledger).run("owner_ana", "session", "Consulta saldo")
         self.assertEqual(result["status"], "TIMEOUT")
         self.assertEqual(result["trace"], [])
@@ -261,3 +262,20 @@ class AcademicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_duplicate_tool_proposal_gets_bounded_replan_without_reexecution(tmp_path):
+    import json
+    from types import SimpleNamespace
+    fixture=build_synthetic_dataset();ledger=AcademicLedger(tmp_path/'academic.sqlite3',*fixture)
+    calls=[{'action':'execute','calls':[{'name':'consultar_saldo','arguments':{'fecha':'2026-12-13'}}],'refs':[],'missing':[]},
+           {'action':'execute','calls':[{'name':'consultar_saldo','arguments':{'fecha':'2026-12-13'}}],'refs':[],'missing':[]},
+           {'action':'finish','calls':[],'refs':[1],'missing':[]}]
+    seen=[]
+    def decide(**kwargs):
+        seen.append(kwargs['system_prompt'])
+        return SimpleNamespace(content=json.dumps(calls.pop(0)),input_miss_tokens=0,input_hit_tokens=0,output_tokens=0)
+    agent=LocalAgent(ledger,provider=SimpleNamespace(chat_decision=decide),iterations=4)
+    result=agent.run('owner_ana','c','Consulta mi saldo al 2026-12-13.',prompt='P02',today=dt.date(2026,12,13))
+    assert result['status']=='COMPLETED' and len(result['trace'])==1
+    assert result['duplicates_suppressed']==1 and result['iterations']==3
+    assert 'última propuesta repitió' in seen[-1]

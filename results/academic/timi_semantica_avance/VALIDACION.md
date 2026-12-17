@@ -1,0 +1,27 @@
+# Avance experimental: validación semántica
+
+Los datos siguientes son sintéticos. En navegador y con consulta SQL independiente se obtuvieron: transporte $2,55, media semanal en noviembre $0,60; Snacks $0,75, reducción simulada del 50 % $0,38; dos gastos sin clasificar por $20 y $12. Un seguimiento sin repetir Snacks conservó el filtro en la simulación. Las pruebas no demuestran interpretación semántica general.
+
+En copia temporal de datos personales, sin salida de red y con proveedor desactivado, se contrastaron tres respuestas con SQL. La regresión final pasó 106 pruebas y 9 subpruebas. Timi Lab pasó P00/P01 simulados. La prueba separada de DeepSeek real, con datos sintéticos y sin información financiera externa, comprobó las agrupaciones anteriores: seis llamadas, $0,000701 estimados. No prueba la nueva ruta semántica.
+
+Faltan integración del modelo y validación de filtros para toda la arquitectura, comparación, frecuencia y combinaciones no cubiertas. El paquete de avance es experimental.
+
+## Comprobación del modelo local
+
+Con proveedor local real se obtuvo un plan verificado para el promedio semanal de transporte sintético. El mismo modelo rechazó o propuso parámetros discrepantes para las consultas sintéticas de Snacks, su simulación y el listado, por lo que el validador las bloqueó. Un segundo modelo local también propuso una categoría adicional para las dos consultas de Snacks. Estos resultados impiden declarar la integración lista. Las pruebas de navegador posteriores utilizaron un planificador simulado; la regresión pasó 108 pruebas y 9 subpruebas. El servidor personal no se reinició.
+
+## Evaluación de reparación y proveedores · 17 de diciembre
+
+Se evaluaron cuatro solicitudes nuevas con datos exclusivamente sintéticos. El esquema se añadió al prompt porque el adaptador DeepSeek transmite el formato JSON, pero no el esquema como restricción de generación. Antes de ese ajuste DeepSeek falló los cuatro planes por esquema; tras él, tres planes fueron aceptados y un listado correcto se rechazó porque el reconocedor previo no identificó «más altos». Tiempos totales: 0,84–1,87 s por consulta. Cinco llamadas tras el ajuste costaron USD 0,000723 estimados; las ocho llamadas anteriores costaron USD 0,001023. Total de esta evaluación: USD 0,001746 estimados, bajo el límite de USD 0,05.
+
+El modelo local, con el prompt anterior al añadido del esquema y el mismo conjunto sintético, acertó dos de cuatro: transporte y simulación; esta última se reparó en el segundo intento. Los otros dos fueron bloqueados por categoría adicional y filtro no admitido. Los tiempos fueron 13,45–38,74 s. La comparación no controla la versión del prompt y no demuestra superioridad general. Las trazas sintéticas completas están en `deepseek_20261217.json` y `local_20261217.json`.
+
+Se agregó reparación controlada con dos intentos totales y prueba de que se rechaza si ambos son inválidos. Playwright y SQL independientes pasaron con planificador simulado, no con ambos modelos reales. La primera regresión completa concurrente con inferencia local falló una prueba sensible a recursos: RESOURCE_EXHAUSTED en vez de DENIED. Al repetirla sin carga del modelo pasaron 109 pruebas y 9 subpruebas; Lab simulado también pasó. La integración sigue sin cubrir de manera general filtros combinados, comercios, destinatarios, comparaciones, orden por frecuencia y seguimiento. No se reinició el servidor ni se reemplazó el ZIP estable.
+
+## Seguimientos y filtros · continuación
+
+La comprobación con DeepSeek real usó exclusivamente una base temporal sintética y el adaptador de prueba restringido a `test@example.com`. En navegador pasaron doce turnos: promedio semanal de transporte; suma de Snacks; simulación posterior; categoría Alimentación y subcategoría Snacks simultáneas; simulación explícita; dos listados individuales; «¿Y el anterior?»; promedio diario de Almuerzos; promedio mensual de Transporte; y dos variantes con pasajes y refrigerios. Los importes se contrastaron con SQL independiente. En la ejecución satisfactoria hubo doce llamadas, USD 0,001713 estimados. La prueba de agrupaciones preexistente con DeepSeek real también pasó, con seis llamadas y USD 0,000701 estimados. Son rutas y pruebas distintas.
+
+Con Ollama real y la misma base sintética, siete turnos consecutivos pasaron en navegador, pero «¿Y el anterior?» agotó la espera de 120 s; el modelo había generado un plan. El mismo seguimiento pasó posteriormente en una ejecución aislada con dos turnos. No se determinó la causa del agotamiento ni se ejecutó toda la secuencia restante con Ollama. Las trazas sintéticas están en `deepseek_browser_sintetico.log`, `local_browser_sintetico.log`, `local_seguimiento_aislado.log` y `deepseek_agrupaciones_browser.log`.
+
+Se corrigió la recuperación de subcategoría para una continuación validada, el signo de interrogación inicial en «¿Y el anterior?», el arrastre de contexto a solicitudes que especifican un objeto, y la aplicación conjunta de categoría y subcategoría. Campos irrelevantes de orden o frecuencia se normalizan solo si la solicitud no los requiere; los filtros discrepantes siguen bloqueando el cálculo. El reconocimiento previo continúa siendo obligatorio y varios filtros y operaciones permanecen sin representación general. Estas pruebas no establecen precisión general ni validan combinaciones arbitrarias. Regresión: 114 pruebas y 9 subpruebas aprobadas.

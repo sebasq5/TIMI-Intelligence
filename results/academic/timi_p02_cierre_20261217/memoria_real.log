@@ -1,0 +1,2 @@
+PASS memoria sintética persistente, seguimiento tras reinstanciar y aislamiento de usuario
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000357', 'daily_budget_usd': '0.01', 'monthly_spent_usd': '0.000357', 'monthly_budget_usd': '0.01', 'daily_calls': 4, 'monthly_calls': 4, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

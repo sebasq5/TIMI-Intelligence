@@ -462,3 +462,13 @@ body {
     grid-template-columns: 1fr !important;
   }
 }
+.sidebar,.main-area,.card,.two-col>*,.page-header>*,.nav-group,.chat-composer>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+select.chat-input{width:100%;max-width:100%;margin-block:8px}
+#research details{margin-block:16px}#research summary{cursor:pointer;font-weight:600}
+#research pre,.tech-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
+@media(max-width:820px){.page-header,.chat-composer,.quick-actions{flex-wrap:wrap}.sidebar .nav-group{display:flex;flex-wrap:wrap}.sidebar .nav-btn{width:auto;flex:1 1 130px}.nav-label{width:100%}.main-area{padding:16px}.chat-composer input{flex:1 1 170px}}
+[data-theme="dark"]{color-scheme:dark;--surface-alt:#1b2b42;--muted:#bdcbe0;--border:#35445b;--primary-soft:#133748;--primary-hover:#12645d}
+[data-theme="dark"] .chat-input{background:var(--surface-alt);color:var(--text)}
+[data-theme="dark"] :is(.timi-slogan,.timi-footer-credit){color:var(--muted)}
+[data-theme="dark"] .timi-wordmark-img{background:white;border-radius:6px;align-self:flex-start;padding:3px 6px}
+[data-theme="dark"] .chip-btn:hover{color:#8ce5ff}

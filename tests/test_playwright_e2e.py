@@ -1,6 +1,7 @@
 """Real interactive browser E2E test using Playwright + system Google Chrome + mock Google transport."""
 from __future__ import annotations
 
+import datetime as dt
 import base64
 import json
 import sys
@@ -13,7 +14,7 @@ LAB_ROOT = Path(__file__).resolve().parent.parent
 if str(LAB_ROOT) not in sys.path:
     sys.path.insert(0, str(LAB_ROOT))
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 from gmail_integration.client import GoogleGmailClient, HttpResponse, READONLY_SCOPE
 from web.app import create_server
@@ -39,7 +40,7 @@ def run_browser_e2e(*, historical_only=False, executable="/bin/google-chrome") -
         if url.startswith("https://gmail.googleapis.com/gmail/v1/users/me/messages?"):
             return HttpResponse(200, json.dumps({"messages": [{"id": "pw_msg_4321"}]}).encode("utf-8"))
         if "pw_msg_4321" in url:
-            body = "Compra aprobada el 2026-12-13 por USD 43.21 en Comercio: Libreria Quito. Ref: PW4321."
+            body = f"Compra aprobada el {dt.date.today()} por USD 43.21 en Comercio: Libreria Quito. Ref: PW4321."
             return HttpResponse(200, json.dumps({
                 "id": "pw_msg_4321",
                 "payload": {
@@ -79,42 +80,42 @@ def run_browser_e2e(*, historical_only=False, executable="/bin/google-chrome") -
 
                 page.route("https://accounts.google.com/**", _intercept_google)
 
-                # 1. Open app, dismiss welcome modal, switch to Personal mode
-                page.goto(base, wait_until="domcontentloaded")
-                if page.locator("#welcomeExploreBtn").is_visible():
-                    page.click("#welcomeExploreBtn")
-                page.select_option("#appSpaceSelect", "personal")
-                page.wait_for_timeout(300)
+                # Personal is the default experience.
+                page.set_default_timeout(8000)
+                page.goto(base)
+                page.get_by_text("Omitir", exact=True).click()
+                page.on("dialog", lambda dialog: dialog.accept())
                 assert "1.500" not in page.locator("#kpiIncome").inner_text()
 
                 # 2. Go to Cuentas y Gmail -> Connect Google (real browser OAuth + 303 redirect!)
                 page.click('[data-view="sources"]')
                 page.click("#btnConnectGoogle")
                 page.wait_for_url(f"{base}/?mode=personal&view=sources", timeout=5000)
-                page.wait_for_function("() => document.getElementById('gmailStatusText').textContent.includes('sebas.pw@example.com')")
+                expect(page.locator("#gmailStatusText")).to_contain_text("sebas.pw@example.com")
 
                 if historical_only:
                     cookies = {item["name"]: item for item in context.cookies()}
                     assert cookies["finex_personal_sid"]["httpOnly"]
                     assert "finex_oauth_state" not in cookies
-                    page.once("dialog", lambda dialog: dialog.accept())
                     page.click('[data-job="start"]')
-                    page.wait_for_function("() => document.querySelector('#jobState').innerText.includes('completed')")
-                    page.wait_for_selector(".bulk-review-cb")
-                    assert page.locator(".bulk-review-cb").count() == 1
-                    assert not page.locator(".bulk-review-cb").is_checked()
+                    expect(page.locator("#jobState")).to_contain_text("Finalizada")
                     page.click('[data-view="review"]')
+                    expect(page.locator(".bulk-review-cb")).to_have_count(1)
+                    assert not page.locator(".bulk-review-cb").is_checked()
                     assert page.locator("#txSummary").is_visible()
                     browser.close()
                     return {"historical_sync": "PASS"}
 
                 # 3. Authorize pilot (max 5) + Sync now + Confirm $43.21 transaction
                 page.click("#btnAuthorizePilot")
-                page.wait_for_function("() => document.getElementById('personalQuotaText').textContent.includes('ACTIVO')")
-                page.click("#btnSyncNow")
-                page.wait_for_selector("#personalTxList button:has-text('Confirmar')", timeout=5000)
-                page.click("#personalTxList button:has-text('Confirmar')")
-                page.wait_for_function("() => document.getElementById('personalTxList').textContent.includes('CONFIRMED')")
+                expect(page.get_by_text("Permiso vigente", exact=False)).to_be_visible()
+                with page.expect_response("**/api/personal/sync"):
+                    page.click("#btnSyncNow")
+                page.click('[data-view="review"]')
+                page.locator("#personalTxList").get_by_text("Confirmar",exact=True).click()
+                expect(page.locator("#personalTxList")).to_contain_text("Confirmado")
+                page.locator("#personalTxList select").select_option("Educación")
+                expect(page.locator("#personalTxList strong").filter(has_text="Educación")).to_be_visible()
 
                 # 4. Verify Dashboard shows $43,21 (and ZERO synthetic $150/$1500)
                 page.click('[data-view="home"]')
@@ -127,15 +128,21 @@ def run_browser_e2e(*, historical_only=False, executable="/bin/google-chrome") -
                 page.click('[data-view="assistant"]')
                 page.fill("#chatInput", "¿Cuánto gasté este mes?")
                 page.click("#chatSendBtn")
-                page.wait_for_function("() => document.getElementById('chatMessages').textContent.includes('43.21')")
+                expect(page.locator("#chatMessages")).to_contain_text("43.21")
                 chat_txt = page.locator("#chatMessages").inner_text()
 
                 # 6. Delete imported data & Disconnect Google -> UI resets & history clears
                 page.click('[data-view="sources"]')
-                page.click("#btnDeleteImported")
-                page.wait_for_function("() => document.getElementById('personalTxList').textContent.includes('No hay movimientos')")
-                page.click("#btnDisconnectGoogle")
-                page.wait_for_function("() => document.getElementById('gmailStatusText').textContent.includes('Desconectado')")
+                with page.expect_response("**/api/personal/delete_data"):
+                    page.get_by_text("Eliminar todos los datos importados").click()
+                page.click('[data-view="review"]')
+                expect(page.locator("#personalTxList")).to_contain_text("No hay movimientos")
+                page.click('[data-view="sources"]')
+                page.get_by_text("Desconectar Gmail").click()
+                page.wait_for_url(base+"/")
+                page.get_by_text("Omitir",exact=True).click()
+                page.click('[data-view="sources"]')
+                expect(page.locator("#gmailStatusText")).to_contain_text("Desconectado")
 
                 browser.close()
                 return {

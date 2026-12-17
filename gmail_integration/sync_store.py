@@ -45,7 +45,7 @@ class PersonalSyncStore:
             os.chmod(self.db_path.parent, 0o700)
         except OSError:
             pass
-        self._last_context: dict[str, dict[str, Any]] = {}
+        self._last_context: dict[tuple[str, str], dict[str, Any]] = {}
         self._init_schema()
         if self.db_path.exists():
             os.chmod(self.db_path, 0o600)
@@ -114,6 +114,10 @@ class PersonalSyncStore:
                 WHEN OLD.original_block IS NOT NULL AND NEW.verification_status NOT IN
                     ('DUPLICATE_CANDIDATE','REJECTED')
                 BEGIN SELECT RAISE(ABORT,'original duplicate block'); END""")
+            from gmail_integration.category_rules import schema
+            schema(conn)
+            from finance.classifications import schema as classification_schema
+            classification_schema(conn)
             conn.execute("COMMIT")
         finally:
             conn.close()
@@ -215,6 +219,8 @@ class PersonalSyncStore:
         inserted = 0
         skipped_existing = 0
         duplicates_flagged = 0
+        inserted_ids = []
+        personal_ids = []
 
         conn = self._connect()
         try:
@@ -245,7 +251,7 @@ class PersonalSyncStore:
                         status = "DUPLICATE_CANDIDATE"
                         duplicates_flagged += 1
 
-                conn.execute(
+                cursor = conn.execute(
                     """
                     INSERT INTO imported_transactions(
                         owner_id, gmail_msg_id, tx_date, amount_cents, currency, merchant,
@@ -259,7 +265,16 @@ class PersonalSyncStore:
                         it.reference, it.category, it.raw_sha256, 1 if it.injection_detected else 0, status, status if status == "DUPLICATE_CANDIDATE" else None,
                     ),
                 )
+                if it.explicit_purchase:
+                    inserted_ids.append(cursor.lastrowid)
+                if it.explicit_purchase or it.tx_type == 'INCOME':
+                    personal_ids.append(cursor.lastrowid)
                 inserted += 1
+            from gmail_integration.category_rules import apply
+            for owner in {it.owner_id for it in items}:
+                apply(conn, owner, inserted_ids)
+                from finance.classifications import apply_future
+                apply_future(conn, owner, personal_ids)
             conn.execute("COMMIT;")
         except Exception:
             if conn.in_transaction:
@@ -269,6 +284,62 @@ class PersonalSyncStore:
             conn.close()
 
         return {"inserted": inserted, "skipped_idempotent": skipped_existing, "duplicates_flagged": duplicates_flagged}
+
+    def set_category(self, owner_id: str, tx_id: int, category: str) -> bool:
+        conn = self._connect()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                previous = conn.execute("SELECT rule_id FROM personal_category_history WHERE owner_id=? AND tx_id=? AND state='applied' ORDER BY id DESC LIMIT 1", (owner_id,tx_id)).fetchone()
+                changed = conn.execute(
+                    """UPDATE imported_transactions SET category=?
+                       WHERE owner_id=? AND id=? AND verification_status IN ('CONFIRMED','PENDING_REVIEW')""",
+                    (category, owner_id, tx_id),
+                ).rowcount == 1
+                if previous and changed:
+                    conn.execute("UPDATE personal_category_history SET state='corrected' WHERE owner_id=? AND tx_id=? AND state='applied'", (owner_id,tx_id))
+                    conn.execute("UPDATE personal_category_rules SET active=0 WHERE owner_id=? AND id=?", (owner_id,previous['rule_id']))
+                if changed:
+                    conn.execute("UPDATE timi_classifications SET state='corrected' WHERE owner_id=? AND record_id=? AND state='active'", (owner_id,'gmail:'+str(tx_id)))
+                conn.execute('COMMIT')
+                return changed
+            except Exception:
+                if conn.in_transaction: conn.execute('ROLLBACK')
+                raise
+        finally:
+            conn.close()
+
+    def categorize_from_evidence(self, owner_id: str) -> dict[str, int]:
+        from gmail_integration.category_rules import build_rules, apply
+        conn = self._connect()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            rules = build_rules(conn, owner_id)
+            changed = apply(conn, owner_id)
+            conn.execute('COMMIT')
+            return {'rules_created':rules, 'classified':changed}
+        except Exception:
+            if conn.in_transaction: conn.execute('ROLLBACK')
+            raise
+        finally: conn.close()
+
+    def revert_automatic_category(self, owner_id: str, tx_id: int) -> bool:
+        conn = self._connect()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            row=conn.execute("SELECT * FROM personal_category_history WHERE owner_id=? AND tx_id=? AND state='applied' ORDER BY id DESC LIMIT 1",(owner_id,tx_id)).fetchone()
+            if not row:
+                conn.execute('ROLLBACK'); return False
+            changed=conn.execute('UPDATE imported_transactions SET category=? WHERE owner_id=? AND id=? AND category=?',(row['old_category'],owner_id,tx_id,row['new_category'])).rowcount
+            if not changed:
+                conn.execute('ROLLBACK'); return False
+            conn.execute("UPDATE personal_category_history SET state='reverted' WHERE id=?",(row['id'],))
+            conn.execute('UPDATE personal_category_rules SET active=0 WHERE id=? AND owner_id=?',(row['rule_id'],owner_id))
+            conn.execute('COMMIT'); return True
+        except Exception:
+            if conn.in_transaction: conn.execute('ROLLBACK')
+            raise
+        finally: conn.close()
 
     def list_transactions(self, owner_id: str, status: str | None = None) -> list[dict[str, Any]]:
         conn = self._connect()
@@ -283,7 +354,8 @@ class PersonalSyncStore:
                     "SELECT * FROM imported_transactions WHERE owner_id = ? ORDER BY tx_date DESC, id DESC",
                     (owner_id,),
                 ).fetchall()
-            return [dict(r) for r in rows]
+            auto = {r[0] for r in conn.execute("SELECT tx_id FROM personal_category_history WHERE owner_id=? AND state='applied'", (owner_id,))}
+            return [dict(r, category_auto=r['id'] in auto) for r in rows]
         finally:
             conn.close()
 
@@ -296,7 +368,7 @@ class PersonalSyncStore:
             conn.execute("BEGIN IMMEDIATE;")
             row = conn.execute(
                 """
-                SELECT id, verification_status, original_block
+                SELECT id, verification_status, original_block, category, merchant, entity
                 FROM imported_transactions
                 WHERE owner_id = ? AND gmail_msg_id = ?
                 """,
@@ -311,6 +383,13 @@ class PersonalSyncStore:
             if row["original_block"] is not None:
                 conn.execute("ROLLBACK;")
                 raise ValueError("Bloqueo original de duplicado; no puede reprocesarse.")
+            history = conn.execute("SELECT rule_id FROM personal_category_history WHERE owner_id=? AND tx_id=? AND state='applied' ORDER BY id DESC LIMIT 1", (owner_id,row['id'])).fetchone()
+            same_merchant = row['merchant'] == it.merchant and row['entity'] == it.entity
+            if (it.tx_type != 'EXPENSE' or not same_merchant) and history:
+                conn.execute("UPDATE personal_category_history SET state='corrected' WHERE owner_id=? AND tx_id=? AND state='applied'", (owner_id,row['id']))
+                conn.execute("UPDATE personal_category_rules SET active=0 WHERE owner_id=? AND id=?", (owner_id,history['rule_id']))
+            old_category = row['category'] or ''
+            category = (old_category if same_merchant and it.tx_type == 'EXPENSE' and old_category.lower() not in ('','sin_clasificar','sin clasificar') else it.category)
             conn.execute(
                 """
                 UPDATE imported_transactions
@@ -323,10 +402,13 @@ class PersonalSyncStore:
                 (
                     it.tx_date, it.amount_cents, it.currency, it.merchant,
                     it.entity, it.tx_type, it.operation_status, 1 if it.sender_domain_match else 0,
-                    it.reference, it.category, it.raw_sha256, 1 if it.injection_detected else 0,
+                    it.reference, category, it.raw_sha256, 1 if it.injection_detected else 0,
                     it.verification_status, row["id"], owner_id,
                 ),
             )
+            from gmail_integration.category_rules import apply
+            if it.explicit_purchase:
+                apply(conn, owner_id, [row['id']])
             conn.execute("COMMIT;")
             return {
                 "id": int(row["id"]),
@@ -487,12 +569,19 @@ class PersonalSyncStore:
 
     def delete_all_owner_data(self, owner_id: str) -> int:
         """Delete all imported and documentary financial data for owner_id without resetting cumulative pilot_quota."""
-        self._last_context.pop(owner_id, None)
+        for key in list(self._last_context):
+            if key[0] == owner_id:
+                self._last_context.pop(key, None)
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
             cur = conn.execute("DELETE FROM imported_transactions WHERE owner_id = ?", (owner_id,))
             deleted = cur.rowcount
+            conn.execute("DELETE FROM personal_category_rules WHERE owner_id = ?", (owner_id,))
+            conn.execute("DELETE FROM timi_classifications WHERE owner_id = ?", (owner_id,))
+            conn.execute("DELETE FROM timi_classification_preferences WHERE owner_id = ?", (owner_id,))
+            conn.execute("DELETE FROM timi_amount_rules WHERE owner_id = ?", (owner_id,))
+            conn.execute("DELETE FROM timi_family_patterns WHERE owner_id = ?", (owner_id,))
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             for tbl in ("bank_statements", "statement_movements", "reconciliation_links"):
                 if tbl in tables:
@@ -528,6 +617,7 @@ class PersonalSyncStore:
         owner_id: str,
         question: str,
         ref_date_iso: str | None = None,
+        *, conversation_id: str | None = None, period_override: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         """FINEX Intelligence integrated personal query engine (reuses controlled interpreter + independent verification)."""
         from agent.interpreter import interpret_spanish_query
@@ -535,7 +625,7 @@ class PersonalSyncStore:
 
         n = _norm(question)
         if re.fullmatch(
-            r"(hola|buenos dias|buenas tardes|buenas noches|hey|saludos)[!.,?]*", n
+            r"(hola(?:[ ,]+timi)?|buenos dias|buenas tardes|buenas noches|hey|saludos)[!.,?¡¿ ]*", n
         ):
             return {
                 "status": "INFO",
@@ -589,7 +679,7 @@ class PersonalSyncStore:
                 audit=audit,
             )
             if intent == "TOTAL_EXPENSES":
-                self._last_context[owner_id] = result.copy()
+                self._last_context[(owner_id, conversation_id or owner_id)] = result.copy()
             label = "ingresos" if kind == "INCOME" else "gastos"
             note = (
                 " Cobertura parcial de extractos. Hay diferencias con las cabeceras."
@@ -618,7 +708,7 @@ class PersonalSyncStore:
                 total = sum(r["amount_cents"] for r in rows)
             return dict(
                 result,
-                status="PARTIAL" if audit["gaps"] else "VERIFIED",
+                status="PARTIAL" if audit["gaps"] or audit["provisional"] or audit["uncertain"] else "VERIFIED",
                 count=len(rows),
                 exact_amount_cents=total,
                 natural_reply=f"Subtotal de {label} del {start} al {end}: {fmt_usd(total)}."
@@ -626,7 +716,7 @@ class PersonalSyncStore:
             )
 
         # Isolated per-owner follow-up context
-        prev = self._last_context.get(owner_id)
+        prev = self._last_context.get((owner_id, conversation_id or owner_id))
         if prev and re.search(r"\b(y\s+la\s+semana\s+anterior|semana\s+pasada)\b", n):
             mon = ref - _dt.timedelta(days=ref.weekday() + 7)
             return project(
@@ -637,7 +727,7 @@ class PersonalSyncStore:
                 prev.get("entity"),
             )
         if prev and re.search(
-            r"\b(y\s+solo\s+en\s+alimentacion|solo\s+en\s+alimentacion)\b", n
+            r"\b(?:y\s+)?sol(?:o|amente)\s+(?:en\s+)?(?:alimentacion|comida)\b", n
         ):
             return project(
                 prev["period_start"],
@@ -691,6 +781,9 @@ class PersonalSyncStore:
             }
 
         p_start, p_end = parsed.period_start, parsed.period_end
+        if period_override:
+            p_start, inclusive_end = period_override
+            p_end = (_dt.date.fromisoformat(inclusive_end) + _dt.timedelta(days=1)).isoformat()
         entity = (
             "deuna"
             if "deuna" in n

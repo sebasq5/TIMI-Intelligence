@@ -1,0 +1,16 @@
+SQL [('Alimentación', 'Almuerzos', 2, 550), ('Alimentación', 'Snacks', 1, 75), ('Transporte', 'Transporte', 2, 255)]
+PASS Lista los cinco gastos sin clasificar más altos de noviembre de 2026 Del 2026-11-01 al 2026-11-30, encontré $32,00 en Sin clasificar (2 movimientos). Estos son los 2 movimientos de mayor importe:
+
+2026-11-07 · Tienda 6 · $20,00
+2026-11-06 · Tienda 5 · $12,00 Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'list', 'movement_type': 'EXPENSE', 'category': 'Sin clasificar', 'subcategory': None, 'frequency': None, 'order': 'amount', 'direction': 'descending', 'limit': 5, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+PASS ¿Y el anterior? Del 2026-10-01 al 2026-10-31, encontré $0,00 en Sin clasificar (0 movimientos). Estos son los 0 movimientos de mayor importe:
+
+Fuentes: movimientos incluidos de extractos verificados y avisos confirmados; se excluyen provisionales, duplicados vinculados y transferencias internas identificadas. La cobertura puede ser incompleta.
+
+Ver detalles del cálculo
+Copiar
+Regenerar contract {'operation': 'list', 'movement_type': 'EXPENSE', 'category': 'Sin clasificar', 'subcategory': None, 'frequency': None, 'order': 'amount', 'direction': 'descending', 'limit': 5, 'percentage': None, 'amount_cents': None, 'small': False, 'unsupported_filter': False}
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0', 'daily_budget_usd': '0.05', 'monthly_spent_usd': '0', 'monthly_budget_usd': '0.05', 'daily_calls': 0, 'monthly_calls': 0, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'} CALLS [{"latency": 33.65, "payload": {"solicitud": "Lista los cinco gastos sin clasificar más altos de noviembre de 2026", "anterior": null}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Sin clasificar\",\n  \"continuation\": false,\n  \"direction\": \"descending\",\n  \"frequency\": \"month\",\n  \"limit\": 5,\n  \"operation\": \"list\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}, {"latency": 18.77, "payload": {"solicitud": "¿Y el anterior?", "anterior": {"operation": "list", "movement_type": "EXPENSE", "category": "Sin clasificar", "subcategory": null, "frequency": null, "order": "amount", "direction": "descending", "limit": 5, "percentage": null, "amount_cents": null, "small": false, "unsupported_filter": false}}, "content": "{\n  \"amount_cents\": null,\n  \"category\": \"Sin clasificar\",\n  \"continuation\": true,\n  \"direction\": \"descending\",\n  \"frequency\": null,\n  \"limit\": 5,\n  \"operation\": \"list\",\n  \"order\": \"amount\",\n  \"other_filter\": false,\n  \"percentage\": null,\n  \"small\": false,\n  \"subcategory\": null\n}"}]

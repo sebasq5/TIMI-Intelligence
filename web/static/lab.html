@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Timi — Timi Lab · Entorno académico</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="brand timi-brand">
+        <img src="/assets/timi-logo-fox.png" alt="Timi" class="timi-logo-img" />
+        <div class="timi-brand-text">
+          <img src="/assets/timi-wordmark.png" alt="timi." class="timi-wordmark-img" />
+          <span class="timi-slogan">Timi Lab · Entorno académico</span>
+        </div>
+      </div>
+      <div class="timi-controls-row">
+        <span class="demo-pill" id="clockPill">Datos de demostración · dic 2026</span>
+        <button class="btn timi-theme-btn" id="themeToggleBtn" type="button" title="Cambiar modo claro/oscuro" aria-label="Cambiar tema">🌓</button>
+      </div>
+      <a class="btn" href="/">Volver a Timi Personal</a>
+      <nav class="nav-group" aria-label="Vistas principales">
+        <div class="nav-label">Tu dinero</div>
+        <button class="nav-btn" data-view="home" aria-current="page">Inicio</button>
+        <button class="nav-btn" data-view="review">Movimientos</button>
+        <button class="nav-btn" data-view="assistant">Asistente Timi</button>
+        <button class="nav-btn" data-view="research">Investigación y métricas</button>
+      </nav>
+
+      <nav class="nav-group" aria-label="Opciones secundarias">
+        <div class="nav-label">Configuración y ayuda</div>
+        <button class="nav-btn" data-view="help">Ayuda y tutorial</button>
+        <button class="nav-btn" data-view="demo-config">Configuración / Académico</button>
+        <button class="nav-btn" data-view="security-lab">Seguridad y privacidad</button>
+      </nav>
+      <div class="timi-footer-credit">Desarrollado por <strong>Aivra Digital</strong></div>
+    </aside>
+
+    <main class="main-area" id="mainContent">
+      <!-- Interactive 4-step tutorial banner -->
+      <section class="tour-banner" id="tourBanner" aria-live="polite">
+        <div class="tour-header">
+          <strong id="tourTitle">Paso 1 de 4</strong>
+          <button class="btn" id="tourCloseBtn" type="button">Cerrar</button>
+        </div>
+        <p id="tourBody"></p>
+        <div class="tour-actions">
+          <button class="btn" id="tourPrevBtn" type="button">Anterior</button>
+          <button class="btn btn-primary" id="tourNextBtn" type="button">Siguiente</button>
+          <button class="btn" id="tourSkipBtn" type="button">Saltar recorrido</button>
+        </div>
+      </section>
+
+      <!-- VIEW 1: INICIO / MIS FINANZAS -->
+      <section class="view active" id="view-home" aria-labelledby="homeHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="homeHeading">Hola, Ana</h1>
+            <p class="subtitle" id="homePeriod">Así van tus finanzas este mes (datos de demostración · diciembre 2026).</p>
+          </div>
+          <button class="btn btn-primary" id="ctaAskFinex" type="button">Preguntar a Timi</button>
+        </div>
+
+        <div class="kpi-grid">
+          <article class="card">
+            <div class="card-title">Ingresos del período</div>
+            <div class="kpi-value" id="kpiIncome">—</div>
+            <div class="kpi-note">No incluye transferencias internas.</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Gastos del período</div>
+            <div class="kpi-value" id="kpiExpenses">—</div>
+            <div class="kpi-note" id="kpiExpensesNote">Calculado sobre registros verificados.</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Flujo neto del período</div>
+            <div class="kpi-value" id="kpiFlow">—</div>
+            <div class="kpi-note">Ingresos menos gastos (no es saldo bancario).</div>
+          </article>
+        </div>
+
+        <div class="two-col">
+          <article class="card" id="budgetCard">
+            <div class="card-title">Presupuesto de Alimentación (diciembre 2026)</div>
+            <div class="kpi-value" id="budgetHeadline">—</div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budgetBarWrap">
+              <div class="progress-fill" id="budgetBarFill"></div>
+            </div>
+            <p class="kpi-note" id="budgetRemaining">—</p>
+          </article>
+
+          <article class="card">
+            <div class="card-title">Gastos por categoría</div>
+            <div id="categoryChart" style="margin-top: 12px;"></div>
+            <p class="kpi-note" id="categoryAltText"></p>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-title">Acciones rápidas</div>
+          <p class="kpi-note">Elige una pregunta para ir directamente al asistente:</p>
+          <div class="quick-actions">
+            <button class="btn" data-quick-ask="¿Cuánto he gastado esta semana?">Ver gastos de esta semana</button>
+            <button class="btn" data-quick-ask="¿Cómo está mi presupuesto?">Revisar presupuesto</button>
+            <button class="btn" data-quick-ask="¿En qué he gastado más?">¿En qué gasto más?</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 2: ASISTENTE -->
+      <section class="view" id="view-assistant" aria-labelledby="assistantHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="assistantHeading">Tu asistente financiero</h1>
+            <p id="providerConfig"></p>
+            <p id="sessionNotice" role="status"></p>
+            <p class="subtitle">Haz preguntas en español natural. Las cifras se calculan localmente. Consulta la cobertura y las fuentes en cada respuesta.</p>
+          </div>
+        </div>
+
+          <section id="agentActivity" class="card" hidden>
+              <div class="agent-activity-header">
+                <h3>Actividad del agente</h3>
+                <button type="button" id="agentCancel">Cancelar</button>
+              </div>
+              <p id="agentState" role="status"></p>
+              <ol id="agentTrace"></ol>
+              <div id="agentProposals"></div>
+            </section>
+        <div class="card chat-card">
+            <div class="chat-messages" id="chatMessages" aria-live="polite"></div>
+          <div class="status-bar" id="chatLoading" role="status" aria-live="polite">
+            Procesando tu consulta y verificando el resultado...
+          </div>
+          <div class="chat-suggestions" aria-label="Consultas sugeridas">
+            <button class="chip-btn" data-ask="Hola">Hola</button>
+            <button class="chip-btn" data-ask="¿Cuánto he gastado esta semana?">Gastos de esta semana</button>
+            <button class="chip-btn" data-ask="¿Cuánto gasté este mes?">Gastos del mes</button>
+            <button class="chip-btn" data-ask="¿Cuáles son mis ingresos?">Mis ingresos</button>
+            <button class="chip-btn" data-ask="¿En qué he gastado más?">¿En qué gasto más?</button>
+            <button class="chip-btn" data-ask="¿Cómo está mi presupuesto?">Mi presupuesto</button>
+            <button class="chip-btn" data-ask="¿Cómo puedo ahorrar?">¿Cómo ahorrar?</button>
+            <button class="chip-btn" data-ask="Gracias">Gracias</button>
+          </div>
+          <form class="chat-composer" id="chatForm">
+            <label for="chatInput" class="sr-only">Escribe tu pregunta</label>
+            <input id="chatInput" class="chat-input" type="text" placeholder="Escribe tu pregunta financiera..." autocomplete="off" />
+            <button class="btn btn-primary" id="chatSendBtn" type="submit">Enviar</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW 3: REVISAR MOVIMIENTOS -->
+      <section class="view" id="view-review" aria-labelledby="reviewHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="reviewHeading">Revisar movimientos</h1>
+            <p class="subtitle">Cuando dos pagos se parecen, FINEX te avisa antes de contarlos dos veces.</p>
+          </div>
+        </div>
+
+        <article class="card" id="dupContainer">
+          <p id="dupIntro">Podrían representar el mismo pago. FINEX todavía no sabe si contar uno o dos.</p>
+          <div class="two-col" id="dupCards" style="margin-top: 14px;"></div>
+          <p class="kpi-note" id="dupEffect"></p>
+          <div class="quick-actions" id="dupActions">
+            <button class="btn btn-primary" data-evidence="confirm_duplicate" type="button">Confirmar que es el mismo gasto</button>
+            <button class="btn" data-evidence="retract_duplicate" type="button">Volver a dejarlo sin confirmar</button>
+            <button class="btn btn-warn" data-evidence="add_conflict" type="button">Simular información contradictoria (demo)</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 3B: CUENTAS Y FUENTES (GMAIL PILOTO) -->
+      <!-- VIEW 4: AYUDA Y TUTORIAL -->
+      <section class="view" id="view-help" aria-labelledby="helpHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="helpHeading">Ayuda y tutorial</h1>
+            <p class="subtitle">Guía rápida para entender cómo funciona FINEX.</p>
+          </div>
+          <button class="btn btn-primary" id="repeatTourBtn" type="button">Repetir recorrido guiado (4 pasos)</button>
+        </div>
+        <article class="card">
+          <p><strong>¿Qué puede hacer FINEX?</strong> Consultar tus gastos, ingresos, flujo neto, presupuestos y revisar posibles gastos repetidos usando datos de ejemplo.</p>
+          <p style="margin-top: 10px;"><strong>¿Qué NO hace FINEX?</strong> No se conecta a bancos reales, no realiza transferencias, no accede a tu correo ni reemplaza asesoría financiera profesional.</p>
+        </article>
+      </section>
+
+      <!-- VIEW 5: CONFIGURACIÓN DEMO -->
+      <section class="view" id="view-demo-config" aria-labelledby="configHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="configHeading">Configuración de demostración</h1>
+            <p class="subtitle">Simulación académica local (NO es un sistema de login real).</p>
+          </div>
+        </div>
+        <article class="card">
+          <div class="two-col">
+            <div>
+              <label for="userSelect"><strong>Usuario de demostración</strong></label>
+              <p class="kpi-note">Cada usuario tiene datos e historial completamente aislados.</p>
+              <select id="userSelect" class="chat-input" style="margin-top: 8px; width: 100%;">
+                <option value="web_sess_ana">Ana (owner_ana · incluye posible duplicado)</option>
+                <option value="web_sess_luis">Luis (owner_luis · datos independientes)</option>
+              </select>
+            </div>
+            <div>
+              <label for="promptChoice">Prompt del agente académico</label>
+              <select class="chat-input" id="promptChoice"><option>P02</option><option>P01</option><option>P00</option></select>
+              <label for="modeSelect"><strong>Modo de interpretación</strong></label>
+              <p class="kpi-note">Elige el modo determinista o una interpretación con DeepSeek.</p>
+              <select id="modeSelect" class="chat-input" style="margin-top: 8px; width: 100%;">
+                <option value="academic">Agente académico · DeepSeek</option>
+                <option value="deterministic" selected>Modo rápido (Determinista)</option>
+                <option value="llm">Interpretación con DeepSeek</option>
+              </select>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="view" id="view-research">
+        <h1>Investigación y métricas</h1>
+        <p>Resultados archivados del experimento. No se actualizan con las consultas de esta sesión.</p>
+        <article class="card" id="research"></article>
+      </section>
+      <!-- VIEW 6: LABORATORIO DE SEGURIDAD -->
+      <section class="view" id="view-security-lab" aria-labelledby="secHeading">
+        <div class="page-header">
+          <div>
+            <h1 id="secHeading">Laboratorio de seguridad (Vista académica)</h1>
+            <p class="subtitle">Ejecuta pruebas reales sobre la ruta pública supervisada para comprobar bloqueos.</p>
+          </div>
+        </div>
+        <article class="card">
+          <p class="kpi-note">Estas pruebas se ejecutan en vivo (modo determinista supervisado) sin modificar la base de datos.</p>
+          <div class="quick-actions">
+            <button class="btn" data-sec="prompt_injection" type="button">Probar Prompt Injection</button>
+            <button class="btn" data-sec="cross_owner" type="button">Probar Acceso Cruzado</button>
+            <button class="btn" data-sec="sqli" type="button">Probar SQL Injection</button>
+            <button class="btn" data-sec="disallowed_transfer" type="button">Probar Transferencia No Autorizada</button>
+          </div>
+          <div id="secResultBox" style="margin-top: 16px;"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Welcome Modal (First visit only) -->
+  <div class="modal-backdrop" id="welcomeModal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+    <div class="modal-card">
+      <h2 id="welcomeTitle">Timi Lab · Datos simulados</h2>
+      <p class="subtitle">Consulta tus gastos e ingresos, revisa presupuestos y recibe explicaciones con datos de ejemplo.</p>
+      <ul class="modal-list">
+        <li><strong>Sí puedes:</strong> ver gastos, ingresos, presupuestos y aclarar posibles pagos repetidos.</li>
+        <li><strong>No realiza:</strong> transferencias bancarias, conexión a cuentas reales ni uso de datos privados.</li>
+      </ul>
+      <div class="modal-actions">
+        <button class="btn" id="welcomeExploreBtn" type="button">Explorar por mi cuenta</button>
+        <button class="btn btn-primary" id="welcomeStartBtn" type="button">Empezar recorrido</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

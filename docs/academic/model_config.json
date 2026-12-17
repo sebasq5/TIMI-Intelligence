@@ -1,5 +1,5 @@
 {
-  "model": "amadeus-opencode:latest",
+  "model": "deepseek-flash",
   "num_ctx": 4096,
   "num_predict": 220
 }

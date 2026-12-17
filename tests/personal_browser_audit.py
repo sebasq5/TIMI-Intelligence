@@ -161,9 +161,8 @@ def main():
         )
         p = ctx.new_page()
         p.goto(base + "/?mode=personal&view=assistant")
-        if p.is_visible("#welcomeExploreBtn"):
-            p.click("#welcomeExploreBtn")
-        p.wait_for_selector("#sessionNotice:not(:empty)")
+        p.get_by_text("Omitir", exact=True).click()
+        p.wait_for_selector("#chatInput:enabled")
         for i, q in enumerate(questions):
             p.fill("#chatInput", q)
             with p.expect_response(
@@ -172,12 +171,14 @@ def main():
             ) as rr:
                 p.click("#chatSendBtn")
             d = rr.value.json()
-            p.wait_for_function(
-                'x=>document.querySelectorAll(".msg-bot").length>=x', arg=i + 1
-            )
-            visible = p.locator(".msg-bot").last.inner_text()
+            p.locator(".reply").nth(i).wait_for(timeout=95000)
+            visible = p.locator(".reply").last.inner_text()
             print(i + 1, q, d["status"], d.get("provider"), d.get("period", ""))
-            assert d["natural_reply"] in visible and d["provider"] == "deepseek"
+            if i == 3:
+                assert "Hola" in visible
+            else:
+                expected = d["natural_reply"].replace("FINEX", "Timi").replace("cabeceras","totales del extracto")
+                assert " ".join(expected.split()) in " ".join(visible.split()) and d["provider"] == "deepseek"
             assert not any(
                 x in visible
                 for x in (

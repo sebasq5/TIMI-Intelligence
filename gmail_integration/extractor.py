@@ -114,6 +114,7 @@ class ExtractedTransaction:
     raw_sha256: str
     injection_detected: bool
     verification_status: str  # PENDING_REVIEW | INCOMPLETE | QUARANTINE
+    explicit_purchase: bool = False  # transient evidence only; never inferred from receipt time
 
 
 def _norm(text: str) -> str:
@@ -412,4 +413,6 @@ def extract_from_email(
         raw_sha256=raw_sha,
         injection_detected=injection_detected,
         verification_status=ver_status,
+        explicit_purchase=(tx_type == 'EXPENSE' and any(w in norm for w in ('compra aprobada','consumo aprobado'))
+                           and not any(w in norm for w in ('transferencia','traspaso','recarga'))),
     )

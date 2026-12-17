@@ -1,0 +1,2 @@
+PASS browser synthetic SQL: transport 255 cents, weekly 19 cents, correct contract
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000144', 'daily_budget_usd': '0.05', 'monthly_spent_usd': '0.000144', 'monthly_budget_usd': '0.05', 'daily_calls': 1, 'monthly_calls': 1, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

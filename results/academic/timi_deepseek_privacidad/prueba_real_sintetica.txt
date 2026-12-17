@@ -1,0 +1,4 @@
+PERSONAL verified_deepseek plan Query(operation='average', movement_type='EXPENSE', category='Transporte', subcategory=None, frequency='week', order=None, direction='descending', limit=None, percentage=None, amount_cents=None, small=False, unsupported_filter=False) seconds 1.43
+LAB P00 status COMPLETED answer Saldo contable al 2026-12-16: $1250.00 USD. input_tokens 1793 output_tokens 55 iterations 2 trace 1 seconds 2.06
+LAB P01 status COMPLETED answer Saldo contable al 2026-12-16: $1250.00 USD. input_tokens 2417 output_tokens 55 iterations 2 trace 1 seconds 3.47
+BUDGET {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.000523', 'daily_budget_usd': '0.05', 'monthly_spent_usd': '0.000523', 'monthly_budget_usd': '0.05', 'daily_calls': 5, 'monthly_calls': 5, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}

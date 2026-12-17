@@ -174,38 +174,22 @@ def propose_with_local_ollama(
     model_tag: str = DEFAULT_MODEL_TAG,
     timeout_s: float = 12.0,
 ) -> LLMProposalResult:
-    """Call fixed local Ollama endpoint with no redirects, no proxies, and bounded read."""
-    timeout_s = validate_positive_finite_float(timeout_s, "timeout_s")
-    payload = json.dumps({
-        "model": model_tag,
-        "system": _SYSTEM_PROMPT,
-        "prompt": user_query,
-        "stream": False,
-        "format": "json",
-        "options": {"temperature": 0, "num_predict": 160},
-    }).encode("utf-8")
+    """Compatibility entry point; local inference is intentionally disabled."""
+    raise RuntimeError('Ollama está desactivado: el proveedor configurado es DeepSeek.')
 
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        _NoRedirectHandler(),
-    )
-    req = urllib.request.Request(
-        DEFAULT_OLLAMA_URL,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    t0 = time.monotonic()
+
+def propose_with_deepseek(user_query: str, timeout_s: float = 12.0) -> LLMProposalResult:
+    """DeepSeek proposal guarded by the same fail-closed personal abstraction."""
+    from agent.providers import ProviderFactory
+    from resources.cost_guard import CostGuard
+    from pathlib import Path
+    timeout_s = validate_positive_finite_float(timeout_s, 'timeout_s')
+    started = time.monotonic()
     try:
-        with opener.open(req, timeout=timeout_s) as resp:
-            raw_bytes = resp.read(MAX_HTTP_RESPONSE_BYTES + 1)
-            if len(raw_bytes) > MAX_HTTP_RESPONSE_BYTES:
-                raise ContractError(f"Ollama HTTP response exceeded {MAX_HTTP_RESPONSE_BYTES} bytes")
-        latency_ms = (time.monotonic() - t0) * 1000.0
-        body = json.loads(raw_bytes.decode("utf-8"))
-        raw_text = str(body.get("response", ""))
-        ok, validated, reason = validate_llm_proposal(raw_text)
-        return LLMProposalResult(ok, model_tag, latency_ms, raw_text, validated, reason)
+        provider, _ = ProviderFactory.build(CostGuard(Path('data') / 'api_cost_guard.sqlite3'))
+        result = provider.chat_decision(owner_id='academic', conversation_id='lab',
+            system_prompt=_SYSTEM_PROMPT, user_payload={'solicitud':user_query}, schema={}, timeout_s=timeout_s)
+        ok, proposal, reason = validate_llm_proposal(result.content)
+        return LLMProposalResult(ok, result.model, (time.monotonic()-started)*1000, result.content, proposal, reason)
     except Exception as exc:
-        latency_ms = (time.monotonic() - t0) * 1000.0
-        return LLMProposalResult(False, model_tag, latency_ms, "", None, f"OLLAMA_ERROR: {exc}")
+        return LLMProposalResult(False, 'deepseek', (time.monotonic()-started)*1000, '', None, f'DEEPSEEK_ERROR: {type(exc).__name__}')

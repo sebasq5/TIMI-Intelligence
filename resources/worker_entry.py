@@ -9,7 +9,7 @@ import sys
 import time
 
 from agent.interpreter import ParsedQuery
-from agent.llm_translator import check_proposal_alignment, propose_with_local_ollama, validate_llm_proposal
+from agent.llm_translator import check_proposal_alignment, propose_with_deepseek, validate_llm_proposal
 from agent.orchestrator import FinancialAgent
 from contracts.types import AgentStatus, AllowedIntent, DEMO_CLOCK_DATE, DEMO_CLOCK_TZ, Role, TrustedSession
 from finance.dataset import build_synthetic_dataset
@@ -104,7 +104,7 @@ def main() -> int:
             llm_latency_ms = 0.0
         else:
             llm_timeout_s = float(req.get("llm_timeout_s", 12.0))
-            prop = propose_with_local_ollama(query_text, timeout_s=llm_timeout_s)
+            prop = propose_with_deepseek(query_text, timeout_s=llm_timeout_s)
             ok, validated, rej_reason = prop.ok, prop.validated_proposal, prop.rejection_reason
             llm_latency_ms = prop.latency_ms
 

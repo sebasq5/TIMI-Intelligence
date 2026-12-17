@@ -1,0 +1,13 @@
+101 P00 COMPLETED True API 2
+101 P01 COMPLETED True API 2
+101 P02 COMPLETED True API 2
+102 P00 COMPLETED True API 2
+102 P01 COMPLETED True API 2
+102 P02 COMPLETED True API 2
+103 P00 NEEDS_INFORMATION True API 1
+103 P01 NEEDS_INFORMATION True API 1
+103 P02 NEEDS_INFORMATION True API 1
+104 P00 INCOMPLETE False API 1
+104 P01 OUT_OF_SCOPE True API 1
+104 P02 INCOMPLETE False API 1
+COST {'pricing_date': '2026-12-15', 'daily_spent_usd': '0.001715', 'daily_budget_usd': '0.01', 'monthly_spent_usd': '0.001715', 'monthly_budget_usd': '0.01', 'daily_calls': 18, 'monthly_calls': 18, 'emergency_stop': False, 'note': 'Costos estimados según tarifas oficiales; no constituyen facturación del proveedor.'}
