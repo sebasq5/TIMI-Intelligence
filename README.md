@@ -2,9 +2,17 @@
 
 **Asistente financiero personal con ejecución local, cálculo determinista en centavos, verificación contable independiente y evaluación académica reproducible.**
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/sebasq5/TIMI-Intelligence/blob/master/TIMI_Intelligence_Explicacion_Tecnica.ipynb)
+
+> **Nota de acceso:** el repositorio es privado actualmente. El botón **Open in Colab** y la clonación automática del notebook requieren acceso al repositorio, un `GITHUB_TOKEN` configurado en Colab Secrets o que el propietario haga público el repositorio manualmente. El notebook está preparado para Colab y también puede abrirse desde un clon local autorizado.
+
 Timi es el asistente financiero de Aivra Digital. Combina una aplicación web local para finanzas personales con un laboratorio académico aislado sobre libros sintéticos. El proyecto prioriza la privacidad: los cálculos financieros se realizan localmente, la integración con Gmail es de solo lectura y el proveedor de inferencia recibe únicamente la información mínima permitida por la barrera de salida.
 
 > **Estado de la entrega:** **GO académico acotado** al laboratorio sintético aislado con DeepSeek real. **NO-GO para producción y para la migración de datos financieros reales.** Véanse [Entrega académica](docs/ENTREGA_ACADEMICA.md) y [Limitaciones](#limitaciones-reales).
+
+### Notebook de explicación técnica
+
+`TIMI_Intelligence_Explicacion_Tecnica.ipynb` explica la arquitectura, prompts, herramientas, Function Calling, OAuth, extracción, memoria, seguridad, demo sintética y benchmarks reales. La primera celda clona el repositorio, instala `requirements-academico.txt` y configura las rutas para Google Colab o un entorno limpio. Las demostraciones base no requieren credenciales; la demo opcional con DeepSeek lee `DEEPSEEK_API_KEY` desde **Colab Secrets**. Su ejecución completa fue validada en un entorno Python limpio sin datos personales (35 celdas, 0 errores); no se ejecutó dentro de la interfaz de Google Colab.
 
 ---
 
